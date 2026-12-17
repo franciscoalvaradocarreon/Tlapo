@@ -1,0 +1,84 @@
+name: E2E (Playwright)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Login de plataforma y alta de empresa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: TLAPO_E2E
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d TLAPO_E2E"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PORT: "3100"
+      HOST: "127.0.0.1"
+      BASE_DOMAIN: "localhost"
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/TLAPO_E2E
+      DB_SCHEMA: "Tlapo"
+      PLATFORM_ADMIN_USERNAME: "superadmin"
+      PLATFORM_ADMIN_PASSWORD: "E2ePlataforma-2026!"
+      APP_ENCRYPTION_KEY: "e2e-encryption-key"
+      COOKIE_SECURE: "0"
+      TRUST_PROXY: "0"
+      E2E_BASE_URL: "http://127.0.0.1:3100"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Preparar esquema
+        env:
+          PGPASSWORD: postgres
+        run: psql -h 127.0.0.1 -U postgres -d TLAPO_E2E -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA "Tlapo";'
+      - name: Arrancar Tlapo
+        run: |
+          nohup npm start > /tmp/tlapo-e2e.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://127.0.0.1:3100/api/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/tlapo-e2e.log
+          exit 1
+      - name: Instalar navegador
+        run: npx playwright install --with-deps chromium
+      - name: Ejecutar E2E
+        env:
+          CI: "true"
+        run: npm run test:e2e
+      - name: Guardar trazas si falla
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-artifacts
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          if-no-files-found: ignore
+      - name: Logs de Tlapo si falla
+        if: failure()
+        run: tail -100 /tmp/tlapo-e2e.log || true

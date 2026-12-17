@@ -248,11 +248,24 @@ El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita 
 - No expongas PostgreSQL a internet. Usa red privada, firewall y contraseñas fuertes.
 - Con muchas empresas y Telegram, prefiere webhooks por empresa sobre polling; cada bot en polling mantiene su poller en el proceso.
 
+## CI/CD y respaldos
+
+- **CI**: se ejecuta en push a `main`, pull requests y manualmente. Usa Node 24 y PostgreSQL 17 para revisar secretos versionados, validar sintaxis, correr la suite, aplicar el esquema en limpio y empaquetar con `npm pack`.
+- **Release**: al publicar un tag `v*` construye y publica la imagen en `ghcr.io/franciscoalvaradocarreon/tlapo`, adjunta el paquete de código al GitHub Release y llama al despliegue.
+- **CD**: reutilizable y también manual. Entra por SSH a `/opt/tlapo`, fija el tag en `.env`, actualiza el contenedor y verifica salud e imagen.
+- **E2E**: Playwright con PostgreSQL efímero; cubre inicio de sesión de plataforma, alta de empresa y rechazo de credenciales incorrectas.
+- **Dependabot / Dependency review**: actualiza npm, GitHub Actions y Docker; revisa las dependencias nuevas en cada pull request.
+- **Uptime Tlapo**: consulta `/api/health` y la portada cada 15 minutos desde GitHub.
+- **Guardia de respaldos**: comprueba diariamente el respaldo local, su integridad con `pg_restore --list` y la copia en OCI.
+- **Respaldos Tlapo**: `deploy/backup-tlapo.sh` corre diariamente a las 02:30 del servidor; conserva 14 días en `/opt/tlapo/respaldos` y 30 días en `sirve-sih-respaldos/tlapo/base`.
+- **Secretos del repo**: `SSH_HOST`, `SSH_USER` y `SSH_KEY`. GHCR y la publicación del release usan el `GITHUB_TOKEN` automático.
+
 ## Estructura
 
 ```text
 server.js                 punto de entrada
 Dockerfile / docker-compose.yml
+.github/workflows/        CI, CD, release, E2E, respaldos, uptime y dependency review
 src/app.js                servidor HTTP, resolución por host, rutas, panel y APIs
 src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
 src/channels.js           credenciales cifradas y estado de canales por empresa
@@ -265,6 +278,11 @@ src/time.js               zona horaria y llaves de semana
 src/rateLimit.js          límite de intentos fallidos
 public/                   PWA, kiosco, administración y plataforma
 scripts/backup-db.js      respaldo con pg_dump
+scripts/check-schema.js   QA del esquema en CI
+deploy/backup-tlapo.sh    respaldo diario y copia en OCI
+deploy/check-backups.sh   guardia de respaldos
+e2e/                      pruebas Playwright
+playwright.config.js
 scripts/set-platform-password.js / set-admin-password.js
 scripts/set-telegram-webhook.js
 tests/                    pruebas automatizadas

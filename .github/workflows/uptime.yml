@@ -1,0 +1,25 @@
+name: Uptime Tlapo
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar:
+    name: Comprobar Tlapo desde GitHub
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Salud pública de Tlapo
+        run: |
+          set -e
+          curl -fsS --retry 3 --retry-delay 5 --max-time 15 \
+            https://tlapo.159.54.142.97.sslip.io/api/health
+          echo
+          curl -fsS --retry 3 --retry-delay 5 --max-time 15 \
+            https://tlapo.159.54.142.97.sslip.io/ >/dev/null
+          echo "OK: Tlapo responde desde fuera del servidor."

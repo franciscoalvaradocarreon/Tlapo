@@ -8,6 +8,7 @@
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --watch --env-file-if-exists=.env server.js",
     "test": "node --env-file-if-exists=.env --test",
+    "test:e2e": "playwright test",
     "set-admin-password": "node --env-file-if-exists=.env scripts/set-admin-password.js",
     "set-platform-password": "node --env-file-if-exists=.env scripts/set-platform-password.js",
     "set-telegram-webhook": "node --env-file-if-exists=.env scripts/set-telegram-webhook.js",
@@ -18,5 +19,8 @@
   },
   "dependencies": {
     "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

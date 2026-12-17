@@ -1,0 +1,43 @@
+'use strict';
+
+const { test, expect } = require('@playwright/test');
+
+const username = process.env.PLATFORM_ADMIN_USERNAME || 'superadmin';
+const password = process.env.PLATFORM_ADMIN_PASSWORD;
+
+test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
+  const slug = 'e2e-' + Date.now().toString(36).slice(-8);
+
+  await page.goto('/');
+  await expect(page.locator('#platform-login-form')).toBeVisible();
+  await page.locator('#login-username').fill(username);
+  await page.locator('#login-password').fill(password);
+  await page.locator('#platform-login-submit').click();
+  await expect(page.locator('#new-company-btn')).toBeVisible();
+
+  await page.locator('#new-company-btn').click();
+  await expect(page.locator('#create-company-dialog')).toBeVisible();
+  await page.locator('#company-name').fill('Empresa E2E');
+  await page.locator('#company-slug').fill(slug);
+  await page.locator('#company-timezone').fill('America/Mexico_City');
+  await page.locator('#company-country').fill('MX');
+  await page.locator('#company-admin-username').fill('admin');
+  await page.locator('#company-admin-password').fill('E2eEmpresa-2026!');
+  await page.locator('#create-company-submit').click();
+
+  await expect(page.locator('#credentials-dialog')).toBeVisible();
+  await expect(page.locator('#credentials-url')).toContainText(slug);
+  await page.locator('#credentials-close').click();
+  await expect(page.locator('#companies-body')).toContainText('Empresa E2E');
+});
+
+test('plataforma: rechaza credenciales incorrectas', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#platform-login-form')).toBeVisible();
+  await page.locator('#login-username').fill(username);
+  await page.locator('#login-password').fill('Credencial-que-no-existe-2026!');
+  await page.locator('#platform-login-submit').click();
+  await expect(page.locator('#platform-login-error')).toBeVisible();
+  await expect(page.locator('#platform-login-error')).toContainText('incorrectos');
+  await expect(page.locator('#app-view')).toBeHidden();
+});

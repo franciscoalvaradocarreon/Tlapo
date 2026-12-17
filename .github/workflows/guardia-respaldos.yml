@@ -1,0 +1,51 @@
+name: Guardia de respaldos
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Comprobar respaldo de Tlapo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Preparar clave SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null
+
+      - name: Comprobar respaldos en el servidor
+        env:
+          HOST: ${{ secrets.SSH_HOST }}
+          USUARIO: ${{ secrets.SSH_USER }}
+          MAX_HORAS: "48"
+        run: |
+          set -uo pipefail
+          if [ -z "${HOST:-}" ] || [ -z "${USUARIO:-}" ]; then
+            echo "::error::Faltan SSH_HOST o SSH_USER."
+            exit 1
+          fi
+          ssh_tlapo() {
+            ssh -i "$HOME/.ssh/id_ed25519" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+              -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+              "$USUARIO@$HOST" "$@"
+          }
+          for intento in 1 2 3; do
+            echo "Intento $intento de 3"
+            if ssh_tlapo "/opt/tlapo/deploy/check-backups.sh $MAX_HORAS"; then
+              exit 0
+            fi
+            [ "$intento" -lt 3 ] && sleep 30
+          done
+          echo "::error::La guardia de respaldos falló tres veces."
+          exit 1
