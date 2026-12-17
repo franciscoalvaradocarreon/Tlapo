@@ -1,0 +1,132 @@
+name: Release y despliegue
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: tlapo-production
+  cancel-in-progress: false
+
+jobs:
+  imagen:
+    name: Imagen en GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Calcular etiquetas
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/franciscoalvaradocarreon/tlapo
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest
+      - name: Construir y publicar
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  desplegar:
+    name: Desplegar en el servidor
+    needs: imagen
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Preparar SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null
+
+      - name: Desplegar y verificar
+        env:
+          HOST: ${{ secrets.SSH_HOST }}
+          USUARIO: ${{ secrets.SSH_USER }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HOST" ] || [ -z "$USUARIO" ]; then
+            echo "::error::Faltan SSH_HOST o SSH_USER."
+            exit 1
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::El tag debe iniciar con v."; exit 1 ;;
+          esac
+
+          IMAGEN="ghcr.io/franciscoalvaradocarreon/tlapo:${TAG}"
+          echo "Imagen: $IMAGEN"
+
+          ssh_tlapo() {
+            ssh -i "$HOME/.ssh/id_ed25519" \
+              -o StrictHostKeyChecking=accept-new \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+              "$USUARIO@$HOST" "$@"
+          }
+
+          ACTUAL="$(ssh_tlapo 'docker inspect --format "{{.Config.Image}}" tlapo-app' || true)"
+          if [ "$ACTUAL" = "$IMAGEN" ]; then
+            echo "La imagen ya está desplegada; no se reinicia Tlapo."
+            exit 0
+          fi
+
+          cat > deploy.sh <<'REMOTE'
+          set -euo pipefail
+          cd /opt/tlapo
+          git fetch --tags --quiet origin
+          git -c advice.detachedHead=false checkout --quiet --detach "$TAG"
+          IMAGEN_APP="$IMAGEN" docker compose pull app
+          IMAGEN_APP="$IMAGEN" docker compose up -d --no-build app
+          if grep -q '^IMAGEN_APP=' .env; then
+            sed -i "s|^IMAGEN_APP=.*|IMAGEN_APP=${IMAGEN}|" .env
+          else
+            printf 'IMAGEN_APP=%s\n' "$IMAGEN" >> .env
+          fi
+          REMOTE
+
+          Q_TAG="$(printf '%q' "$TAG")"
+          Q_IMAGEN="$(printf '%q' "$IMAGEN")"
+          ssh_tlapo "TAG=$Q_TAG IMAGEN=$Q_IMAGEN bash -s" < deploy.sh
+
+          for intento in $(seq 1 24); do
+            sleep 5
+            IMAGEN_ACTUAL="$(ssh_tlapo "docker inspect --format '{{.Config.Image}}' tlapo-app" || true)"
+            ESTADO="$(ssh_tlapo "docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}sin-healthcheck{{end}}' tlapo-app" || true)"
+            echo "intento $intento: $IMAGEN_ACTUAL / $ESTADO"
+            if [ "$IMAGEN_ACTUAL" = "$IMAGEN" ] && [ "$ESTADO" = "healthy" ]; then
+              break
+            fi
+            if [ "$intento" = "24" ]; then
+              echo "::error::Tlapo no quedó sano con la imagen nueva."
+              ssh_tlapo "cd /opt/tlapo && docker compose ps" || true
+              ssh_tlapo "docker logs --tail=80 tlapo-app" || true
+              exit 1
+            fi
+          done
+
+          echo "Health pública:"
+          curl -fsS --max-time 20 "https://tlapo.159.54.142.97.sslip.io/api/health"
+          echo
+          echo "Tlapo ${TAG} desplegado."
