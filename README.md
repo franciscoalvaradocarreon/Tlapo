@@ -152,6 +152,7 @@ Copia `.env.example` y ajusta:
 | `HOST` | Interfaz de escucha | `127.0.0.1` |
 | `BASE_DOMAIN` | Dominio base; las empresas usan `<slug>.<BASE_DOMAIN>` | `localhost` |
 | `PLATFORM_HOST` | Host adicional para la plataforma | vacío |
+| `DOMAIN_CHECK_HOST` | Host interno de Caddy para verificar TLS on-demand | vacío |
 | `APP_TZ` | Zona horaria por defecto para empresas nuevas | `America/Mexico_City` |
 | `APP_COUNTRY` | País por defecto para empresas nuevas | `MX` |
 | `DATABASE_URL` | Conexión PostgreSQL | — |
@@ -207,23 +208,51 @@ La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina
 
 ## Despliegue en un servidor
 
-- Instala Node 24, PostgreSQL 14+ (o superior) y un proxy inverso con HTTPS (por ejemplo Caddy o Nginx).
-- Crea DNS:
-  - `A`/`AAAA` para el dominio base;
-  - comodín `*.<base>` para las empresas;
-  - opcionalmente `admin.<base>` si quieres un host de plataforma dedicado (el servidor también lo reconoce como plataforma).
-- Emite un certificado TLS que cubra el dominio base y el comodín (por ejemplo con un desafío DNS del proveedor).
-- El proxy debe reenviar la cabecera `Host` original y `X-Forwarded-Proto`. Configura `TRUST_PROXY=1`, `COOKIE_SECURE=auto`, `HOST=127.0.0.1` y deja la app detrás del proxy.
-- Define `BASE_DOMAIN=tu-dominio.mx`, la base PostgreSQL y el esquema. La plataforma queda en `https://tu-dominio.mx` y cada empresa en `https://<slug>.tu-dominio.mx`.
-- Gestiona el proceso con un servicio (systemd, NSSM, PM2 u equivalente) que reinicie la app si falla.
-- El endpoint `/api/health` sirve para monitoreo básico. No hay métricas ni alertas integradas; revisa logs y define respaldos programados.
-- Si vas a atender cientos de empresas con Telegram, prefiere webhooks por empresa sobre polling y considera mover los pollers o la base a infraestructura dedicada. Con la implementación actual cada empresa con bot en modo polling mantiene su propio poller en el proceso.
-- No expongas PostgreSQL a internet abiertamente. Usa una red privada, firewall y SSL para la conexión.
+El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita Node si se usa el contenedor.
+
+- Requisitos: Docker + Compose, PostgreSQL y un proxy con HTTPS (Caddy). El contenedor corre con Node 24, usuario sin privilegios y healthcheck; por defecto solo publica `127.0.0.1:13000`.
+- Usa una base y un rol propios de Tlapo; no reutilices el rol de otra aplicación. El esquema se crea en la base antes de iniciar y la app aplica sus tablas al arrancar.
+- Crea DNS para el host base y para las empresas:
+  - dominio propio: `A`/`AAAA` para `<base>` y comodín `*.<base>`;
+  - sin dominio propio: un nombre `*.sslip.io` sirve para DNS, pero los certificados de las empresas se emiten on-demand, uno por host.
+- Caddy debe reenviar `Host` y `X-Forwarded-Proto`. Configura `HOST=0.0.0.0`, `PORT=3000`, `TRUST_PROXY=1` y `COOKIE_SECURE=auto`.
+- Define `BASE_DOMAIN` sin protocolo ni puerto, por ejemplo `tlapo.example.com`. La plataforma queda en `https://tlapo.example.com` y cada empresa en `https://<slug>.tlapo.example.com`.
+- Para TLS on-demand en el proxy, agrega al bloque global de Caddy:
+
+  ```caddyfile
+  {
+      on_demand_tls {
+          ask http://tlapo-app:3000/api/platform/domain-check
+      }
+  }
+  ```
+
+  y un sitio para el host base y otro para los subdominios de empresa:
+
+  ```caddyfile
+  tlapo.example.com {
+      reverse_proxy tlapo-app:3000
+  }
+
+  *.tlapo.example.com {
+      tls {
+          on_demand
+      }
+      reverse_proxy tlapo-app:3000
+  }
+  ```
+
+- El endpoint `/api/platform/domain-check` solo responde en el host interno configurado con `DOMAIN_CHECK_HOST` (por ejemplo `tlapo-app`) y únicamente autoriza hosts de empresas existentes. No lo configures como host público.
+- `docker-compose.yml` usa por defecto la red externa `sih-ia_default`; ajusta `RED_EXTERNA` si tu proxy está en otra red. Si el proxy está en otro host, publica el puerto solo en una IP privada y protege la red.
+- Inicia con `docker compose up -d --build`. El contenedor se llama `tlapo-app`. El endpoint `/api/health` sirve para monitoreo básico; configura respaldos programados y revisa logs.
+- No expongas PostgreSQL a internet. Usa red privada, firewall y contraseñas fuertes.
+- Con muchas empresas y Telegram, prefiere webhooks por empresa sobre polling; cada bot en polling mantiene su poller en el proceso.
 
 ## Estructura
 
 ```text
 server.js                 punto de entrada
+Dockerfile / docker-compose.yml
 src/app.js                servidor HTTP, resolución por host, rutas, panel y APIs
 src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
 src/channels.js           credenciales cifradas y estado de canales por empresa

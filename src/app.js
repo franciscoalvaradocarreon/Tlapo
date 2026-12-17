@@ -109,6 +109,7 @@ function resolveConfig(options) {
     dbSchema: options.dbSchema ?? env.DB_SCHEMA ?? 'public',
     baseDomain: baseDomain,
     platformHost: String(options.platformHost ?? env.PLATFORM_HOST ?? '').trim().toLowerCase() || null,
+    domainCheckHost: String(options.domainCheckHost ?? env.DOMAIN_CHECK_HOST ?? '').trim().toLowerCase() || null,
     platformAdminUsername: options.platformAdminUsername ?? env.PLATFORM_ADMIN_USERNAME ?? 'superadmin',
     platformAdminPassword: options.platformAdminPassword ?? env.PLATFORM_ADMIN_PASSWORD ?? null,
     encryptionKey: options.encryptionKey ?? env.APP_ENCRYPTION_KEY ?? '',
@@ -178,6 +179,7 @@ async function createApplication(options = {}) {
     let platformTelegramPoller = null;
     const platformHosts = new Set([config.baseDomain, 'www.' + config.baseDomain, 'admin.' + config.baseDomain]);
     if (config.platformHost) platformHosts.add(config.platformHost);
+    if (config.domainCheckHost) platformHosts.add(config.domainCheckHost);
     if (config.baseDomain === 'localhost' || config.baseDomain === '127.0.0.1') {
       platformHosts.add('localhost');
       platformHosts.add('127.0.0.1');
@@ -2098,6 +2100,24 @@ async function createApplication(options = {}) {
       };
     }
 
+    async function platformDomainCheck(req, url) {
+      if (!config.domainCheckHost || normalizeHostHeader(req.headers.host) !== config.domainCheckHost) {
+        throw new HttpError(404, 'not_found', 'Ruta no encontrada');
+      }
+      const domain = normalizeHostHeader(url.searchParams.get('domain') || '');
+      const suffix = '.' + config.baseDomain;
+      if (!domain.endsWith(suffix)) {
+        throw new HttpError(404, 'not_found', 'Dominio no encontrado');
+      }
+      const slug = domain.slice(0, -suffix.length);
+      if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) {
+        throw new HttpError(404, 'not_found', 'Dominio no encontrado');
+      }
+      const company = await db.prepare('SELECT id FROM companies WHERE slug = ?').get(slug);
+      if (!company) throw new HttpError(404, 'not_found', 'Dominio no encontrado');
+      return { status: 200, body: { ok: true } };
+    }
+
     async function platformListCompanies(req) {
       await requirePlatformAdmin(req);
       const rows = await listPlatformCompanyRows();
@@ -2479,6 +2499,7 @@ async function createApplication(options = {}) {
       { method: 'GET', pattern: compilePattern('/api/platform/auth/me'), scope: 'platform', handler: async (ctx) => platformMe(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/platform/auth/login'), scope: 'platform', handler: async (ctx) => platformLogin(ctx.req, ctx.res, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/platform/auth/logout'), scope: 'platform', handler: async (ctx) => platformLogout(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/api/platform/domain-check'), scope: 'platform', handler: async (ctx) => platformDomainCheck(ctx.req, ctx.url) },
       { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformCreateAdmin(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/platform/admins/:id'), scope: 'platform', handler: async (ctx) => platformUpdateAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },

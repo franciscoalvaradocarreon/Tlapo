@@ -683,6 +683,29 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
   }
 });
 
+test('plataforma: verificación de dominios para TLS on-demand', async () => {
+  const ctx = await startApp({ domainCheckHost: 'tlapo-app' });
+  try {
+    const platform = await loginPlatform(ctx);
+    await createCompany(platform, { slug: 'tls-demo', name: 'Empresa TLS' });
+    const internal = ctx.client('tlapo-app');
+    let response = await internal.get('/api/platform/domain-check?domain=tls-demo.tlapo.test');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.ok, true);
+
+    response = await internal.get('/api/platform/domain-check?domain=noexiste.tlapo.test');
+    assert.equal(response.status, 404);
+    response = await internal.get('/api/platform/domain-check?domain=x.tls-demo.tlapo.test');
+    assert.equal(response.status, 404);
+    response = await internal.get('/api/platform/domain-check?domain=tls-demo.tlapo.test.evil.example');
+    assert.equal(response.status, 404);
+    response = await ctx.client().get('/api/platform/domain-check?domain=tls-demo.tlapo.test');
+    assert.equal(response.status, 404);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('empresa: empleados, checadas, PIN, duplicados y sesiones aisladas entre empresas', async () => {
   const ctx = await startApp();
   try {
