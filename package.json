@@ -1,0 +1,22 @@
+{
+  "name": "tlapo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Registro electrónico de jornada multiempresa sobre PostgreSQL: PWA para empleados, kiosco web, WhatsApp y Telegram, con panel de plataforma",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "test": "node --env-file-if-exists=.env --test",
+    "set-admin-password": "node --env-file-if-exists=.env scripts/set-admin-password.js",
+    "set-platform-password": "node --env-file-if-exists=.env scripts/set-platform-password.js",
+    "set-telegram-webhook": "node --env-file-if-exists=.env scripts/set-telegram-webhook.js",
+    "backup": "node --env-file-if-exists=.env scripts/backup-db.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

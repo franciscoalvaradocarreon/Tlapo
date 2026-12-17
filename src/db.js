@@ -1,0 +1,443 @@
+'use strict';
+
+const { Pool, types } = require('pg');
+
+// Los IDs y las marcas de tiempo se guardan como BIGINT (milisegundos epoch).
+// Convertimos int8 y numeric a Number; los valores del dominio caben en 2^53.
+types.setTypeParser(20, (value) => Number(value));
+types.setTypeParser(1700, (value) => Number(value));
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS platform_admins (
+  id BIGSERIAL PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS active INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS platform_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES platform_admins(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  ip TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_sessions_expires ON platform_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS companies (
+  id BIGSERIAL PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  short_name TEXT,
+  logo_data TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  timezone TEXT NOT NULL DEFAULT 'America/Mexico_City',
+  country TEXT NOT NULL DEFAULT 'MX',
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS short_name TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
+
+CREATE TABLE IF NOT EXISTS company_channels (
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'telegram')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  mode TEXT NOT NULL DEFAULT 'polling' CHECK (mode IN ('polling', 'webhook')),
+  credential_source TEXT NOT NULL DEFAULT 'company' CHECK (credential_source IN ('company', 'platform')),
+  config_encrypted TEXT,
+  config_updated_at BIGINT,
+  updated_by BIGINT REFERENCES platform_admins(id) ON DELETE SET NULL,
+  PRIMARY KEY (company_id, channel)
+);
+
+CREATE TABLE IF NOT EXISTS admins (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  username TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (company_id, username),
+  UNIQUE (company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_admins_company ON admins(company_id);
+
+CREATE TABLE IF NOT EXISTS employees (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  phone TEXT,
+  pin_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at BIGINT NOT NULL,
+  deactivated_at BIGINT,
+  UNIQUE (company_id, code),
+  UNIQUE (company_id, phone),
+  UNIQUE (company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_employees_company ON employees(company_id);
+
+CREATE TABLE IF NOT EXISTS sites (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lon DOUBLE PRECISION NOT NULL,
+  radius_m DOUBLE PRECISION NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sites_company ON sites(company_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (company_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS punches (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('in', 'out')),
+  at BIGINT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('kiosk', 'web', 'whatsapp', 'telegram', 'admin')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'voided')),
+  note TEXT,
+  location_kind TEXT NOT NULL DEFAULT 'unknown',
+  location_label TEXT,
+  location_site_id BIGINT,
+  lat DOUBLE PRECISION,
+  lon DOUBLE PRECISION,
+  accuracy_m DOUBLE PRECISION,
+  void_reason TEXT,
+  voided_at BIGINT,
+  voided_by BIGINT,
+  created_at BIGINT NOT NULL,
+  created_by BIGINT,
+  ip TEXT,
+  device TEXT,
+  wa_message_id TEXT,
+  UNIQUE (company_id, wa_message_id),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, voided_by) REFERENCES admins(company_id, id),
+  FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_punches_employee_at ON punches(company_id, employee_id, at);
+CREATE INDEX IF NOT EXISTS idx_punches_at ON punches(company_id, at);
+
+CREATE TABLE IF NOT EXISTS acceptances (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  report_hash TEXT NOT NULL,
+  accepted_at BIGINT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'web',
+  ip TEXT,
+  user_agent TEXT,
+  snapshot TEXT NOT NULL,
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_acceptances_employee_period ON acceptances(company_id, employee_id, period_start);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  at BIGINT NOT NULL,
+  actor_type TEXT NOT NULL,
+  actor_id BIGINT,
+  actor_label TEXT,
+  action TEXT NOT NULL,
+  entity TEXT,
+  entity_id TEXT,
+  details TEXT,
+  ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(company_id, at);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_type TEXT NOT NULL CHECK (user_type IN ('admin', 'employee')),
+  user_id BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  ip TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(company_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  wa_message_id TEXT NOT NULL,
+  at BIGINT NOT NULL,
+  from_phone TEXT,
+  text TEXT,
+  result TEXT,
+  UNIQUE (company_id, wa_message_id)
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_locations (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  phone TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lon DOUBLE PRECISION NOT NULL,
+  received_at BIGINT NOT NULL,
+  used_at BIGINT,
+  wa_message_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_locations_phone ON whatsapp_locations(company_id, phone, received_at);
+
+CREATE TABLE IF NOT EXISTS telegram_links (
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  employee_id BIGINT NOT NULL,
+  linked_at BIGINT NOT NULL,
+  PRIMARY KEY (company_id, chat_id),
+  UNIQUE (company_id, employee_id),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS telegram_messages (
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  update_id BIGINT NOT NULL,
+  chat_id TEXT,
+  from_id TEXT,
+  message_id BIGINT,
+  text TEXT,
+  received_at BIGINT NOT NULL,
+  result TEXT,
+  PRIMARY KEY (company_id, update_id)
+);
+
+CREATE TABLE IF NOT EXISTS telegram_locations (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lon DOUBLE PRECISION NOT NULL,
+  accuracy_m DOUBLE PRECISION,
+  received_at BIGINT NOT NULL,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_locations_chat ON telegram_locations(company_id, chat_id, received_at);
+
+CREATE TABLE IF NOT EXISTS platform_audit (
+  id BIGSERIAL PRIMARY KEY,
+  at BIGINT NOT NULL,
+  actor_id BIGINT REFERENCES platform_admins(id) ON DELETE SET NULL,
+  actor_label TEXT,
+  action TEXT NOT NULL,
+  company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL,
+  details TEXT,
+  ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_audit_at ON platform_audit(at);
+
+CREATE TABLE IF NOT EXISTS platform_channels (
+  channel TEXT PRIMARY KEY CHECK (channel IN ('whatsapp', 'telegram')),
+  mode TEXT NOT NULL DEFAULT 'polling' CHECK (mode IN ('polling', 'webhook')),
+  config_encrypted TEXT,
+  config_updated_at BIGINT,
+  updated_by BIGINT REFERENCES platform_admins(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS channel_link_tokens (
+  token_hash TEXT PRIMARY KEY,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'telegram')),
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_channel_link_tokens_expires ON channel_link_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS channel_links (
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'telegram')),
+  external_id TEXT NOT NULL,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0,
+  linked_at BIGINT NOT NULL,
+  last_used_at BIGINT,
+  PRIMARY KEY (channel, external_id, company_id),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_links_active
+  ON channel_links(channel, external_id) WHERE active = 1;
+CREATE INDEX IF NOT EXISTS idx_channel_links_employee
+  ON channel_links(company_id, employee_id, channel);
+
+ALTER TABLE company_channels
+  ADD COLUMN IF NOT EXISTS credential_source TEXT NOT NULL DEFAULT 'company'
+  CHECK (credential_source IN ('company', 'platform'));
+`;
+
+/**
+ * Convierte marcadores `?` internos a `$1, $2...` de PostgreSQL,
+ * ignorando los que estén dentro de cadenas, identificadores entre comillas o comentarios.
+ * Las consultas del proyecto se mantienen con `?` para reducir el riesgo del refactor.
+ */
+function sqlToPg(sql) {
+  const text = String(sql);
+  let out = '';
+  let index = 0;
+  let i = 0;
+  let state = 'normal';
+  while (i < text.length) {
+    const ch = text[i];
+    if (state === 'normal') {
+      if (ch === "'") { state = 'single'; out += ch; i++; }
+      else if (ch === '"') { state = 'double'; out += ch; i++; }
+      else if (ch === '-' && text[i + 1] === '-') { state = 'lineComment'; out += '--'; i += 2; }
+      else if (ch === '/' && text[i + 1] === '*') { state = 'blockComment'; out += '/*'; i += 2; }
+      else if (ch === '?') { index++; out += '$' + index; i++; }
+      else { out += ch; i++; }
+    } else if (state === 'single') {
+      out += ch; i++;
+      if (ch === "'") {
+        if (text[i] === "'") { out += "'"; i++; } else state = 'normal';
+      }
+    } else if (state === 'double') {
+      out += ch; i++;
+      if (ch === '"') {
+        if (text[i] === '"') { out += '"'; i++; } else state = 'normal';
+      }
+    } else if (state === 'lineComment') {
+      out += ch; i++;
+      if (ch === '\n') state = 'normal';
+    } else if (state === 'blockComment') {
+      out += ch; i++;
+      if (ch === '*' && text[i] === '/') { out += '/'; i++; state = 'normal'; }
+    }
+  }
+  return out;
+}
+
+function normalizeParams(args) {
+  if (args.length === 1 && Array.isArray(args[0])) return args[0];
+  return args;
+}
+
+function makeAccess(client) {
+  function query(sql, params) {
+    return client.query(sqlToPg(sql), Array.isArray(params) ? params : (params === undefined || params === null ? [] : [params]));
+  }
+
+  function get(sql, params) {
+    return query(sql, params).then((result) => result.rows[0] || null);
+  }
+
+  function all(sql, params) {
+    return query(sql, params).then((result) => result.rows);
+  }
+
+  function prepare(sql) {
+    return {
+      get: (...args) => get(sql, normalizeParams(args)),
+      all: (...args) => all(sql, normalizeParams(args)),
+      run: (...args) => query(sql, normalizeParams(args)).then((result) => ({
+        changes: result.rowCount,
+        lastInsertRowid: result.rows[0] && result.rows[0].id !== undefined ? Number(result.rows[0].id) : null,
+        rows: result.rows
+      }))
+    };
+  }
+
+  return {
+    query,
+    prepare,
+    get,
+    all,
+    async run(sql, params) {
+      const result = await query(sql, params);
+      return {
+        changes: result.rowCount,
+        lastInsertRowid: result.rows[0] && result.rows[0].id !== undefined ? Number(result.rows[0].id) : null,
+        rows: result.rows
+      };
+    },
+    async exec(sql) {
+      return client.query(sql);
+    }
+  };
+}
+
+function createDatabase(options = {}) {
+  const connectionString = options.connectionString || process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('Falta DATABASE_URL para conectar con PostgreSQL');
+  const schema = options.schema !== undefined ? options.schema : (process.env.DB_SCHEMA || null);
+  const poolConfig = {
+    connectionString,
+    max: Number(options.max || process.env.PG_POOL_MAX || 10),
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: Number(options.connectionTimeoutMillis || 10000)
+  };
+  if (schema) poolConfig.options = '-c search_path="' + String(schema).replace(/"/g, '""') + '"';
+  const pool = new Pool(poolConfig);
+  pool.on('error', (error) => {
+    console.error('[db] error inesperado del pool:', error.message);
+  });
+
+  const db = makeAccess(pool);
+  db.pool = pool;
+  db.schema = schema;
+  db.connectionString = connectionString;
+
+  db.tx = async function withTransaction(fn) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const txdb = Object.assign(makeAccess(client), { tx: db.tx });
+      const result = await fn(txdb);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+      throw error;
+    } finally {
+      client.release();
+    }
+  };
+
+  db.close = async function close() {
+    await pool.end();
+  };
+
+  return db;
+}
+
+async function ensureSchema(db) {
+  // Un solo cliente + advisory xact lock evita que dos instancias creen el esquema a la vez.
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_schema'))");
+    await client.query(SCHEMA);
+    await client.query('COMMIT');
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = {
+  SCHEMA,
+  createDatabase,
+  ensureSchema,
+  sqlToPg
+};

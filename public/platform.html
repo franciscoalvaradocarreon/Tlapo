@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2eee5">
+  <script src="/assets/theme-init.js"></script>
+  <meta name="description" content="Administración de plataforma de Tlapo">
+  <meta name="robots" content="noindex">
+  <title>Tlapo · Plataforma</title>
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/platform.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/platform.js" defer></script>
+</head>
+<body>
+  <p class="platform-loading" id="platform-loading" role="status">Cargando plataforma…</p>
+
+  <div class="auth-shell" id="auth-view" hidden>
+    <section class="auth-side">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+          <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+          <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <div>
+          <div class="brand-name">Tlapo</div>
+          <div class="brand-sub">Plataforma</div>
+        </div>
+      </div>
+
+      <div class="auth-side-body">
+        <h1>Empresas,<br>accesos y canales.</h1>
+        <p>Crea cada empresa, asigna su acceso de administración y configura sus canales de mensajería. El registro de asistencia queda separado en cada empresa.</p>
+
+        <div class="ledger auth-ledger">
+          <div class="ledger-holes" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <div class="ledger-body">
+            <div class="ledger-head">
+              <div>
+                <p class="ledger-label">Libro de empresas</p>
+                <p class="ledger-title">Registro de plataforma</p>
+              </div>
+              <p class="ledger-folio">Tlapo · plataforma</p>
+            </div>
+            <ul class="ledger-rows" aria-label="Qué administra la plataforma">
+              <li>
+                <span class="ledger-row-title">Empresas</span>
+                <span class="ledger-row-desc">Altas, datos y suspensión</span>
+              </li>
+              <li>
+                <span class="ledger-row-title">Accesos</span>
+                <span class="ledger-row-desc">Un administrador por empresa</span>
+              </li>
+              <li>
+                <span class="ledger-row-title">Canales</span>
+                <span class="ledger-row-desc">Credenciales de WhatsApp y Telegram</span>
+              </li>
+            </ul>
+            <div class="ledger-foot">
+              <span class="ledger-foot-label">Acceso de superadministración</span>
+              <span class="ledger-seal" aria-hidden="true">
+                <svg class="ledger-seal-mark" viewBox="0 0 32 32" fill="none">
+                  <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+                  <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+                  <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-side-foot">
+        <a class="link-btn" href="/privacidad.html">Aviso de privacidad</a>
+      </div>
+    </section>
+
+    <main class="auth-main">
+      <div class="auth-card">
+        <h2>Acceso de plataforma</h2>
+        <p>Entra con tu cuenta de superadministrador.</p>
+
+        <form class="auth-form" id="platform-login-form" novalidate>
+          <label class="field" for="login-username">
+            <span class="field-label">Usuario</span>
+            <input class="input" id="login-username" name="username" autocomplete="username" maxlength="64" required>
+          </label>
+          <label class="field" for="login-password">
+            <span class="field-label">Contraseña</span>
+            <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <p class="form-error" id="platform-login-error" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block" id="platform-login-submit" type="submit">Entrar</button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <div class="app" id="app-view" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+          <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+          <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <div>
+          <div class="brand-name">Tlapo</div>
+          <div class="brand-sub">Plataforma</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Principal">
+        <a class="nav-item is-active" href="#empresas" data-view="empresas" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 21h18"></path>
+            <path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"></path>
+            <path d="M15 9h2a2 2 0 0 1 2 2v10"></path>
+            <path d="M9 7h2M9 11h2M9 15h2"></path>
+          </svg>
+          Empresas
+        </a>
+        <a class="nav-item" href="#superadministradores" data-view="admins">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="8" r="3.2"></circle>
+            <path d="M3.5 20v-1.2a4.8 4.8 0 0 1 4.8-4.8h1.4a4.8 4.8 0 0 1 4.8 4.8V20"></path>
+            <path d="M16 5.2a3.2 3.2 0 0 1 0 5.6"></path>
+            <path d="M18.5 20v-1.2a4.8 4.8 0 0 0-2.7-4.3"></path>
+          </svg>
+          Superadministradores
+        </a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="foot-identity">
+          <strong id="platform-admin-name"></strong>
+          <span>Superadministración</span>
+        </div>
+        <div class="foot-links">
+          <a class="link-btn" href="/privacidad.html" target="_blank" rel="noopener">Privacidad</a>
+        </div>
+        <div class="foot-actions">
+          <button class="btn btn-sm btn-block" id="platform-logout-btn" type="button">Cerrar sesión</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="content-inner" id="view-empresas">
+        <header class="page-head">
+          <div>
+            <h1>Empresas</h1>
+            <p class="page-sub">Empresas, accesos y canales de mensajería</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn" id="platform-channels-btn" type="button">Canales de Tlapo</button>
+            <button class="btn btn-primary" id="new-company-btn" type="button">Nueva empresa</button>
+          </div>
+        </header>
+
+        <section class="card" aria-labelledby="companies-title">
+          <div class="card-head">
+            <div>
+              <h2 id="companies-title">Cartera de empresas</h2>
+              <p class="card-sub" id="companies-summary">Cargando…</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm" id="refresh-companies" type="button">Actualizar</button>
+            </div>
+          </div>
+
+          <div class="table-wrap platform-table-wrap" id="companies-table-wrap" hidden>
+            <table class="platform-table">
+              <thead>
+                <tr>
+                  <th scope="col">Empresa</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Equipo</th>
+                  <th scope="col">Marcas</th>
+                  <th scope="col">Canales</th>
+                  <th scope="col"><span class="sr-only">Acciones</span></th>
+                </tr>
+              </thead>
+              <tbody id="companies-body"></tbody>
+            </table>
+          </div>
+
+          <div class="empty" id="companies-empty">
+            <p id="companies-empty-text">Cargando empresas…</p>
+            <button class="btn btn-sm" id="companies-retry" type="button" hidden>Reintentar</button>
+          </div>
+        </section>
+
+        <p class="field-hint platform-footnote">Cada empresa tiene su propio panel, empleados y registros de asistencia. Los datos no se comparten entre empresas.</p>
+      </div>
+
+      <div class="content-inner" id="view-admins" hidden>
+        <header class="page-head">
+          <div>
+            <h1>Superadministradores</h1>
+            <p class="page-sub">Cuentas con acceso a la plataforma de Tlapo</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-primary" id="new-admin-btn" type="button">Nuevo superadministrador</button>
+          </div>
+        </header>
+
+        <section class="card" aria-labelledby="admins-title">
+          <div class="card-head">
+            <div>
+              <h2 id="admins-title">Cuentas de plataforma</h2>
+              <p class="card-sub" id="admins-summary">Cargando…</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm" id="refresh-admins" type="button">Actualizar</button>
+            </div>
+          </div>
+
+          <div class="table-wrap platform-table-wrap" id="admins-table-wrap" hidden>
+            <table class="platform-table platform-admins-table">
+              <thead>
+                <tr>
+                  <th scope="col">Usuario</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Alta</th>
+                  <th scope="col"><span class="sr-only">Acciones</span></th>
+                </tr>
+              </thead>
+              <tbody id="admins-body"></tbody>
+            </table>
+          </div>
+
+          <div class="empty" id="admins-empty">
+            <p id="admins-empty-text">Cargando cuentas…</p>
+            <button class="btn btn-sm" id="admins-retry" type="button" hidden>Reintentar</button>
+          </div>
+        </section>
+
+        <p class="field-hint platform-footnote">Cada superadministrador puede crear empresas, configurar canales y administrar otras cuentas de plataforma. Las cuentas se desactivan sin borrar su historial.</p>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="modal" id="create-company-dialog" aria-labelledby="create-company-title">
+    <form id="create-company-form" novalidate>
+      <div class="modal-head">
+        <h2 id="create-company-title">Nueva empresa</h2>
+        <p>Crea la empresa y su primer acceso de administración.</p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="company-name">
+          <span class="field-label">Nombre de la empresa</span>
+          <input class="input" id="company-name" maxlength="100" autocomplete="off" required>
+        </label>
+        <label class="field" for="company-slug">
+          <span class="field-label">Identificador</span>
+          <input class="input" id="company-slug" maxlength="30" autocomplete="off" placeholder="Ej. oficina-norte" required>
+          <span class="field-hint">Solo minúsculas, números y guiones. La dirección será <span class="mono">identificador.</span><span class="mono" id="company-create-domain"></span></span>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="company-timezone">
+            <span class="field-label">Zona horaria</span>
+            <input class="input" id="company-timezone" maxlength="64" autocomplete="off" required>
+          </label>
+          <label class="field" for="company-country">
+            <span class="field-label">País</span>
+            <input class="input" id="company-country" maxlength="2" autocomplete="off" placeholder="MX" required>
+          </label>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="company-admin-username">
+            <span class="field-label">Usuario administrador</span>
+            <input class="input" id="company-admin-username" maxlength="32" autocomplete="off" placeholder="admin" required>
+          </label>
+          <label class="field" for="company-admin-password">
+            <span class="field-label">Contraseña</span>
+            <input class="input" id="company-admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
+          </label>
+        </div>
+        <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
+        <p class="form-error" id="create-company-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="create-company-submit" type="submit">Crear empresa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="edit-company-dialog" aria-labelledby="edit-company-title">
+    <form id="edit-company-form" novalidate>
+      <div class="modal-head">
+        <h2 id="edit-company-title">Editar empresa</h2>
+        <p id="edit-company-sub"></p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-company-id">
+        <label class="field" for="edit-company-name">
+          <span class="field-label">Nombre de la empresa</span>
+          <input class="input" id="edit-company-name" maxlength="100" autocomplete="off" required>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="edit-company-short-name">
+            <span class="field-label">Nombre corto</span>
+            <input class="input" id="edit-company-short-name" maxlength="32" autocomplete="off" placeholder="Ej. Patito">
+            <span class="field-hint">Se muestra en el kiosco; si se deja vacío se usa el nombre completo.</span>
+          </label>
+          <div class="field">
+            <span class="field-label">Logo de la empresa</span>
+            <div class="company-logo-field">
+              <div class="company-logo-preview" id="edit-company-logo-preview">
+                <img id="edit-company-logo-image" alt="" hidden>
+                <span class="company-logo-empty" id="edit-company-logo-empty">Sin logo</span>
+              </div>
+              <div class="company-logo-actions">
+                <button class="btn btn-sm" id="edit-company-logo-pick" type="button">Elegir archivo</button>
+                <button class="btn btn-sm" id="edit-company-logo-remove" type="button" hidden>Quitar</button>
+                <input id="edit-company-logo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+              </div>
+            </div>
+            <span class="field-hint">PNG, JPG o WebP, máximo 512 KB.</span>
+          </div>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="edit-company-timezone">
+            <span class="field-label">Zona horaria</span>
+            <input class="input" id="edit-company-timezone" maxlength="64" autocomplete="off" required>
+          </label>
+          <label class="field" for="edit-company-country">
+            <span class="field-label">País</span>
+            <input class="input" id="edit-company-country" maxlength="2" autocomplete="off" placeholder="MX" required>
+          </label>
+        </div>
+        <label class="field checkbox-field" for="edit-company-active">
+          <span class="field-label">Estado</span>
+          <span class="checkbox-line">
+            <input type="checkbox" id="edit-company-active">
+            <span>Empresa activa</span>
+          </span>
+        </label>
+        <p class="form-error" id="edit-company-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="edit-company-submit" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="credentials-dialog" aria-labelledby="credentials-title">
+    <div class="modal-head">
+      <h2 id="credentials-title">Empresa creada</h2>
+      <p id="credentials-sub">Comparte estos datos con el administrador de la empresa.</p>
+    </div>
+    <div class="modal-body">
+      <div class="platform-credential-block">
+        <span class="field-label">Dirección</span>
+        <a class="platform-url" id="credentials-url" target="_blank" rel="noopener"></a>
+      </div>
+      <div class="platform-credential-block">
+        <span class="field-label">Usuario administrador</span>
+        <span class="platform-url" id="credentials-admin"></span>
+      </div>
+      <div class="platform-credential-block" id="credentials-password-block">
+        <span class="field-label">Contraseña</span>
+        <span class="platform-url" id="credentials-password"></span>
+      </div>
+      <p class="notice" id="credentials-note"></p>
+    </div>
+    <div class="modal-foot">
+      <a class="btn" id="credentials-open" target="_blank" rel="noopener">Abrir empresa</a>
+      <button class="btn" id="credentials-copy" type="button">Copiar datos</button>
+      <button class="btn btn-primary" id="credentials-close" type="button">Entendido</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="create-admin-dialog" aria-labelledby="create-admin-title">
+    <form id="create-admin-form" novalidate>
+      <div class="modal-head">
+        <h2 id="create-admin-title">Nuevo superadministrador</h2>
+        <p>Crea una cuenta con acceso a la plataforma.</p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="admin-username">
+          <span class="field-label">Usuario</span>
+          <input class="input" id="admin-username" maxlength="32" autocomplete="off" placeholder="Ej. ana" required>
+        </label>
+        <label class="field" for="admin-password">
+          <span class="field-label">Contraseña</span>
+          <input class="input" id="admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
+        </label>
+        <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
+        <p class="form-error" id="create-admin-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="create-admin-submit" type="submit">Crear cuenta</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="admin-credentials-dialog" aria-labelledby="admin-credentials-title">
+    <div class="modal-head">
+      <h2 id="admin-credentials-title">Superadministrador creado</h2>
+      <p id="admin-credentials-sub"></p>
+    </div>
+    <div class="modal-body">
+      <div class="platform-credential-block">
+        <span class="field-label">Usuario</span>
+        <span class="platform-url" id="admin-credentials-username"></span>
+      </div>
+      <div class="platform-credential-block" id="admin-credentials-password-block">
+        <span class="field-label">Contraseña</span>
+        <span class="platform-url" id="admin-credentials-password"></span>
+      </div>
+      <p class="notice" id="admin-credentials-note"></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="admin-credentials-copy" type="button">Copiar datos</button>
+      <button class="btn btn-primary" id="admin-credentials-close" type="button">Entendido</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="edit-admin-dialog" aria-labelledby="edit-admin-title">
+    <form id="edit-admin-form" novalidate>
+      <div class="modal-head">
+        <h2 id="edit-admin-title">Editar superadministrador</h2>
+        <p id="edit-admin-sub">Cambia el usuario con el que inicia sesión.</p>
+      </div>
+      <div class="modal-body">
+        <input id="edit-admin-id" type="hidden">
+        <label class="field" for="edit-admin-username">
+          <span class="field-label">Usuario</span>
+          <input class="input" id="edit-admin-username" maxlength="32" autocomplete="off" required>
+        </label>
+        <p class="form-error" id="edit-admin-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="edit-admin-submit" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="reset-admin-password-dialog" aria-labelledby="reset-admin-password-title">
+    <form id="reset-admin-password-form" novalidate>
+      <div class="modal-head">
+        <h2 id="reset-admin-password-title">Cambiar contraseña</h2>
+        <p id="reset-admin-password-sub"></p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="reset-admin-password">
+          <span class="field-label">Nueva contraseña</span>
+          <input class="input" id="reset-admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
+        </label>
+        <p class="field-hint">Debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez. Se cerrarán sus sesiones abiertas; si cambias tu propia contraseña, se conserva esta sesión.</p>
+        <p class="form-error" id="reset-admin-password-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="reset-admin-password-submit" type="submit">Actualizar contraseña</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="deactivate-admin-dialog" aria-labelledby="deactivate-admin-title">
+    <form id="deactivate-admin-form" novalidate>
+      <div class="modal-head">
+        <h2 id="deactivate-admin-title">Desactivar superadministrador</h2>
+        <p id="deactivate-admin-sub"></p>
+      </div>
+      <div class="modal-body">
+        <p class="notice">Se cerrarán sus sesiones activas. La cuenta y su historial se conservan; puedes reactivarla después.</p>
+        <p class="form-error" id="deactivate-admin-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-danger" id="deactivate-admin-submit" type="submit">Desactivar cuenta</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal-wide" id="channels-dialog" aria-labelledby="channels-title">
+    <div class="modal-head">
+      <h2 id="channels-title">Canales</h2>
+      <p id="channels-sub">Elige si la empresa usa el canal de Tlapo o uno propio. La empresa solo activa o desactiva cada canal desde su panel.</p>
+    </div>
+    <div class="modal-body">
+      <p class="field-hint">Los campos vacíos conservan el valor guardado. Por seguridad, las credenciales no se muestran.</p>
+      <div class="channel-grid">
+        <form class="channel-card" id="wa-form" novalidate>
+          <div class="channel-card-head">
+            <div>
+              <div class="channel-name">WhatsApp</div>
+              <div class="channel-desc">Meta Cloud API</div>
+            </div>
+            <span class="status pending" id="wa-summary">Sin configurar</span>
+          </div>
+          <p class="channel-status" id="wa-status"></p>
+          <label class="field" for="wa-source">
+            <span class="field-label">Origen del canal</span>
+            <select class="select" id="wa-source">
+              <option value="company">Canal propio</option>
+              <option value="platform">Canal de Tlapo</option>
+            </select>
+          </label>
+          <p class="channel-origin-note" id="wa-source-note" hidden>Usa las credenciales compartidas de Tlapo. Se configuran en Canales de Tlapo.</p>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="wa-verify-token" data-own-only>
+              <span class="field-label">Verify token</span>
+              <input class="input" id="wa-verify-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="wa-app-secret" data-own-only>
+              <span class="field-label">App Secret</span>
+              <input class="input" id="wa-app-secret" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="wa-access-token" data-own-only>
+              <span class="field-label">Access token</span>
+              <input class="input" id="wa-access-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="wa-phone-number-id" data-own-only>
+              <span class="field-label">Phone number ID</span>
+              <input class="input" id="wa-phone-number-id" autocomplete="off">
+            </label>
+          </div>
+          <div class="platform-check-row">
+            <label class="field" for="wa-api-version" data-own-only>
+              <span class="field-label">API version</span>
+              <input class="input" id="wa-api-version" autocomplete="off" placeholder="v21.0">
+            </label>
+            <label class="field checkbox-field" for="wa-enabled">
+              <span class="field-label">Estado</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="wa-enabled">
+                <span>Canal activo</span>
+              </span>
+            </label>
+            <label class="field checkbox-field" for="wa-dryrun" data-own-only>
+              <span class="field-label">Pruebas</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="wa-dryrun">
+                <span>No enviar mensajes reales</span>
+              </span>
+            </label>
+          </div>
+          <p class="field-hint" data-own-only>Webhook: <span class="mono" id="wa-webhook-url"></span></p>
+          <p class="form-error" id="wa-error" role="alert" hidden></p>
+          <div class="channel-actions">
+            <button class="btn btn-primary btn-sm" id="wa-save" type="submit">Guardar WhatsApp</button>
+          </div>
+        </form>
+
+        <form class="channel-card" id="tg-form" novalidate>
+          <div class="channel-card-head">
+            <div>
+              <div class="channel-name">Telegram</div>
+              <div class="channel-desc">Bot API</div>
+            </div>
+            <span class="status pending" id="tg-summary">Sin configurar</span>
+          </div>
+          <p class="channel-status" id="tg-status"></p>
+          <label class="field" for="tg-source">
+            <span class="field-label">Origen del canal</span>
+            <select class="select" id="tg-source">
+              <option value="company">Canal propio</option>
+              <option value="platform">Canal de Tlapo</option>
+            </select>
+          </label>
+          <p class="channel-origin-note" id="tg-source-note" hidden>Usa las credenciales compartidas de Tlapo. Se configuran en Canales de Tlapo.</p>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="tg-token" data-own-only>
+              <span class="field-label">Bot token</span>
+              <input class="input" id="tg-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="tg-webhook-secret" data-own-only>
+              <span class="field-label">Secreto del webhook</span>
+              <input class="input" id="tg-webhook-secret" type="password" autocomplete="off">
+            </label>
+          </div>
+          <div class="platform-check-row">
+            <label class="field" for="tg-mode" data-own-only>
+              <span class="field-label">Modo</span>
+              <select class="select" id="tg-mode">
+                <option value="polling">Long polling</option>
+                <option value="webhook">Webhook</option>
+              </select>
+            </label>
+            <label class="field checkbox-field" for="tg-enabled">
+              <span class="field-label">Estado</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="tg-enabled">
+                <span>Canal activo</span>
+              </span>
+            </label>
+            <label class="field checkbox-field" for="tg-dryrun" data-own-only>
+              <span class="field-label">Pruebas</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="tg-dryrun">
+                <span>No enviar mensajes reales</span>
+              </span>
+            </label>
+          </div>
+          <p class="field-hint" id="tg-webhook-hint" data-own-only>Webhook: <span class="mono" id="tg-webhook-url"></span></p>
+          <p class="form-error" id="tg-error" role="alert" hidden></p>
+          <div class="channel-actions">
+            <button class="btn btn-primary btn-sm" id="tg-save" type="submit">Guardar Telegram</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="channels-close" type="button">Cerrar</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal modal-wide" id="platform-channels-dialog" aria-labelledby="platform-channels-title">
+    <div class="modal-head">
+      <h2 id="platform-channels-title">Canales de Tlapo</h2>
+      <p>Credenciales compartidas para las empresas que eligen Canal de Tlapo.</p>
+    </div>
+    <div class="modal-body">
+      <p class="field-hint">Los campos vacíos conservan el valor guardado. Por seguridad, las credenciales no se muestran.</p>
+      <div class="channel-grid">
+        <form class="channel-card" id="shared-wa-form" novalidate>
+          <div class="channel-card-head">
+            <div>
+              <div class="channel-name">WhatsApp</div>
+              <div class="channel-desc">Cuenta compartida de Tlapo</div>
+            </div>
+            <span class="status pending" id="shared-wa-summary">Sin configurar</span>
+          </div>
+          <p class="channel-status" id="shared-wa-status"></p>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="shared-wa-verify-token">
+              <span class="field-label">Verify token</span>
+              <input class="input" id="shared-wa-verify-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="shared-wa-app-secret">
+              <span class="field-label">App Secret</span>
+              <input class="input" id="shared-wa-app-secret" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="shared-wa-access-token">
+              <span class="field-label">Access token</span>
+              <input class="input" id="shared-wa-access-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="shared-wa-phone-number-id">
+              <span class="field-label">Phone number ID</span>
+              <input class="input" id="shared-wa-phone-number-id" autocomplete="off">
+            </label>
+          </div>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="shared-wa-public-phone">
+              <span class="field-label">Número público de WhatsApp</span>
+              <input class="input" id="shared-wa-public-phone" autocomplete="off" placeholder="Ej. 5215512345678">
+            </label>
+            <label class="field" for="shared-wa-api-version">
+              <span class="field-label">API version</span>
+              <input class="input" id="shared-wa-api-version" autocomplete="off" placeholder="v21.0">
+            </label>
+          </div>
+          <p class="field-hint">El número público se usa para generar el enlace de vinculación de los empleados.</p>
+          <div class="platform-check-row">
+            <label class="field checkbox-field" for="shared-wa-dryrun">
+              <span class="field-label">Pruebas</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="shared-wa-dryrun">
+                <span>No enviar mensajes reales</span>
+              </span>
+            </label>
+          </div>
+          <p class="field-hint">Webhook: <span class="mono" id="shared-wa-webhook-url"></span></p>
+          <p class="form-error" id="shared-wa-error" role="alert" hidden></p>
+          <div class="channel-actions">
+            <button class="btn btn-primary btn-sm" id="shared-wa-save" type="submit">Guardar WhatsApp</button>
+          </div>
+        </form>
+
+        <form class="channel-card" id="shared-tg-form" novalidate>
+          <div class="channel-card-head">
+            <div>
+              <div class="channel-name">Telegram</div>
+              <div class="channel-desc">Bot compartido de Tlapo</div>
+            </div>
+            <span class="status pending" id="shared-tg-summary">Sin configurar</span>
+          </div>
+          <p class="channel-status" id="shared-tg-status"></p>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="shared-tg-token">
+              <span class="field-label">Bot token</span>
+              <input class="input" id="shared-tg-token" type="password" autocomplete="off">
+            </label>
+            <label class="field" for="shared-tg-webhook-secret">
+              <span class="field-label">Secreto del webhook</span>
+              <input class="input" id="shared-tg-webhook-secret" type="password" autocomplete="off">
+            </label>
+          </div>
+          <div class="form-grid form-grid-2">
+            <label class="field" for="shared-tg-bot-username">
+              <span class="field-label">Usuario del bot</span>
+              <input class="input" id="shared-tg-bot-username" autocomplete="off" placeholder="Ej. TlapoBot">
+            </label>
+            <label class="field" for="shared-tg-mode">
+              <span class="field-label">Modo</span>
+              <select class="select" id="shared-tg-mode">
+                <option value="polling">Long polling</option>
+                <option value="webhook">Webhook</option>
+              </select>
+            </label>
+          </div>
+          <p class="field-hint">El usuario del bot se usa para generar el enlace de vinculación de los empleados.</p>
+          <div class="platform-check-row">
+            <label class="field checkbox-field" for="shared-tg-dryrun">
+              <span class="field-label">Pruebas</span>
+              <span class="checkbox-line">
+                <input type="checkbox" id="shared-tg-dryrun">
+                <span>No enviar mensajes reales</span>
+              </span>
+            </label>
+          </div>
+          <p class="field-hint" id="shared-tg-webhook-hint">Webhook: <span class="mono" id="shared-tg-webhook-url"></span></p>
+          <p class="form-error" id="shared-tg-error" role="alert" hidden></p>
+          <div class="channel-actions">
+            <button class="btn btn-primary btn-sm" id="shared-tg-save" type="submit">Guardar Telegram</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="platform-channels-close" type="button">Cerrar</button>
+    </div>
+  </dialog>
+</body>
+</html>

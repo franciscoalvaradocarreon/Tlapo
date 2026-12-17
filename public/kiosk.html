@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2eee5">
+  <script src="/assets/theme-init.js"></script>
+  <meta name="description" content="Kiosco de checado de Tlapo">
+  <title>Kiosco · Tlapo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/kiosk.js" defer></script>
+</head>
+<body>
+  <div class="kiosk-shell">
+    <header class="kiosk-top">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+          <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+          <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <div>
+          <div class="brand-name">Tlapo</div>
+          <div class="brand-sub">Kiosco de checado</div>
+        </div>
+      </div>
+      <div class="kiosk-top-links">
+        <a class="link-btn" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a>
+        <a class="link-btn" href="/">Salir del kiosco</a>
+      </div>
+    </header>
+
+    <main class="kiosk-main">
+      <section class="kiosk-clock-area">
+        <p class="kiosk-company" id="kiosk-company" hidden></p>
+        <p class="kiosk-date" id="kiosk-date"></p>
+        <div class="kiosk-clock" role="timer" aria-label="Hora actual">
+          <span id="kiosk-time">--:--</span>
+          <span class="kiosk-clock-sec" id="kiosk-sec">:--</span>
+        </div>
+        <p class="kiosk-hint">Ingresa tu código y tu PIN para marcar tu entrada o salida. La hora la registra el servidor.</p>
+        <p class="kiosk-server-note" id="kiosk-connection">Conectando con el servidor…</p>
+      </section>
+
+      <section class="kiosk-panel" aria-label="Registro de checado">
+        <div class="kiosk-form" id="kiosk-form">
+          <div class="kiosk-step-row">
+            <span class="kiosk-step" id="kiosk-step">Paso 1 de 2</span>
+            <button class="link-btn" id="kiosk-back" type="button" hidden>Cambiar código</button>
+          </div>
+          <h1 class="kiosk-title" id="kiosk-title">Ingresa tu código</h1>
+          <p class="kiosk-sub" id="kiosk-sub">Toca los números o usa el teclado.</p>
+          <div class="kiosk-display is-empty" id="kiosk-display" aria-live="polite">—</div>
+          <p class="form-error kiosk-error" id="kiosk-error" role="alert" hidden></p>
+          <div class="keypad" id="keypad" aria-label="Teclado numérico">
+            <button class="key" type="button" data-key="1">1</button>
+            <button class="key" type="button" data-key="2">2</button>
+            <button class="key" type="button" data-key="3">3</button>
+            <button class="key" type="button" data-key="4">4</button>
+            <button class="key" type="button" data-key="5">5</button>
+            <button class="key" type="button" data-key="6">6</button>
+            <button class="key" type="button" data-key="7">7</button>
+            <button class="key" type="button" data-key="8">8</button>
+            <button class="key" type="button" data-key="9">9</button>
+            <button class="key key-soft" type="button" data-key="backspace">Borrar</button>
+            <button class="key" type="button" data-key="0">0</button>
+            <button class="key key-primary" type="button" data-key="ok" id="kiosk-ok">Continuar</button>
+          </div>
+        </div>
+
+        <div class="kiosk-result" id="kiosk-result" hidden>
+          <div class="stamp-slot">
+            <div class="stamp" id="kiosk-stamp" role="img">
+              <div class="stamp-inner">
+                <span class="stamp-type" id="kiosk-stamp-type"></span>
+                <span class="stamp-time" id="kiosk-stamp-time"></span>
+                <span class="stamp-day" id="kiosk-stamp-day"></span>
+              </div>
+            </div>
+          </div>
+          <p class="kiosk-result-name" id="kiosk-result-name"></p>
+          <p class="kiosk-result-kind" id="kiosk-result-kind"></p>
+          <p class="kiosk-result-time" id="kiosk-result-time"></p>
+          <div class="kiosk-result-actions">
+            <button class="btn" id="kiosk-done" type="button">Listo</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

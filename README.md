@@ -1,0 +1,261 @@
+# Tlapo
+
+Registro electrónico de jornada multiempresa sobre PostgreSQL. Cada empresa tiene su propio subdominio, empleados, ubicaciones, canales de mensajería, reportes y bitácora. Un panel de plataforma permite crear y administrar empresas, sus accesos de administración y las credenciales de WhatsApp y Telegram.
+
+Incluye PWA para el personal, kiosco web en tablet o PC, marcas por WhatsApp y Telegram, geocercas, correcciones con motivo, aceptación semanal del reporte, exportación CSV y auditoría. El kiosco se identifica como equipo de la empresa y no exige ubicación.
+
+> **Marca:** Tlapo es un nombre comercial corto. La raíz nahua relacionada con contar o numerar también se usa en *Tlapoaloni* (contador o contaduría) y *Cahuitlapoaloni* (registro de tiempo o cuenta de días). Tlapo no es una palabra completa en náhuatl; es una abreviatura comercial de esa familia de términos.
+
+## Requisitos
+
+- **Node.js 24 o superior** (usa `node --env-file-if-exists`).
+- **PostgreSQL 14 o superior** (probado con PostgreSQL 17). La aplicación usa el paquete `pg`.
+- Un dominio con DNS comodín para producción si se van a usar subdominios por empresa.
+- Opcional para canales: un bot de Telegram por empresa y/o una cuenta de WhatsApp Business con Meta Cloud API.
+
+## Puesta en marcha
+
+1. Instala dependencias:
+
+   ```powershell
+   npm install
+   ```
+
+2. Prepara PostgreSQL. El entorno de desarrollo de este proyecto usa la base `TLAPO` y el esquema `Tlapo`; puedes usar otros nombres. El esquema debe existir antes de iniciar la app. Ejemplo:
+
+   ```sql
+   CREATE ROLE tlapo_app LOGIN PASSWORD 'una-contraseña-larga';
+   CREATE DATABASE tlapo OWNER tlapo_app;
+   \c tlapo
+   CREATE SCHEMA "Tlapo" AUTHORIZATION tlapo_app;
+   ```
+
+   La aplicación crea sus tablas con `CREATE TABLE IF NOT EXISTS` al arrancar. El rol de la app necesita `USAGE` y `CREATE` sobre el esquema.
+
+3. Copia `.env.example` a `.env` y ajusta al menos `DATABASE_URL`, `DB_SCHEMA`, `BASE_DOMAIN`, `APP_ENCRYPTION_KEY` y las credenciales del primer superadministrador.
+
+4. Arranca:
+
+   ```powershell
+   npm start
+   ```
+
+   El servidor crea el esquema de tablas si hace falta y, si no existe ningún superadministrador, crea uno con `PLATFORM_ADMIN_USERNAME` y `PLATFORM_ADMIN_PASSWORD`. Si no defines la contraseña, se genera una y se imprime una sola vez en la consola.
+
+5. Abre la plataforma y crea la primera empresa. La app muestra la contraseña generada del administrador de la empresa una sola vez. La empresa entra por su subdominio.
+
+## Direcciones y accesos
+
+| Qué | Dónde |
+|---|---|
+| Plataforma (superadministrador) | Dominio base, `admin.<base>` o `www.<base>`. En desarrollo: `http://localhost:3000` |
+| Empresa | `https://<slug>.<base>`. En desarrollo: `http://<slug>.localhost:3000` |
+| Login de la empresa | Raíz del subdominio (pestañas Empleado y Administración) |
+| Panel de administración de la empresa | `/admin.html` del subdominio |
+| PWA del empleado | `/app.html` del subdominio |
+| Kiosco | `/kiosk.html` del subdominio |
+| Aviso de privacidad | `/privacidad.html` |
+
+En desarrollo, Chrome resuelve subdominios `.localhost`. Otras herramientas (curl, scripts de Node) pueden necesitar una entrada en el archivo `hosts` o enviar la cabecera `Host`; no es un problema de la aplicación.
+
+La plataforma se atiende en el host base, `www.<base>`, `admin.<base>` y en `PLATFORM_HOST` si se define. Las empresas se atienden en `<slug>.<base>`. Un host desconocido responde 404 y una empresa inactiva responde 403 en todo su subdominio. Las rutas `/api/platform/*` no existen en hosts de empresa y las rutas de empresa no existen en el host de plataforma.
+
+Cookies: el login de empresa usa cookies host-only `rc_admin` y `rc_employee`; la plataforma usa `rc_platform`. Las sesiones de empresa incluyen y verifican el `company_id`, de modo que una cookie de una empresa no sirve en otra aunque se copie.
+
+### Tema y portada de acceso
+
+La interfaz tiene versión clara y oscura. El control de tema (sol/luna) está en la cabecera de la marca en las portadas de acceso, empleado, kiosco, plataforma y aviso de privacidad; en Administración está en el pie, a la derecha del usuario. La preferencia se guarda en el navegador para cada origen; si no hay una preferencia guardada, se usa la del sistema operativo. El tema se aplica antes de cargar los estilos para evitar un destello al cambiar de página.
+
+Las portadas de acceso usan una tarjeta de checado con reloj vivo en la empresa y un libro de empresas en la plataforma. Las entradas de los elementos, el sello y la aguja del reloj respetan `prefers-reduced-motion`; el reloj toma la hora y la fecha de `/api/time` y cae a la hora local si el servidor no responde. El formulario de acceso usa un panel de cristal con color sólido de respaldo cuando el navegador no soporta `backdrop-filter`.
+
+## Cómo se opera
+
+### Superadministrador de plataforma
+
+En el panel de plataforma:
+
+- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
+- **Accesos**: cada alta crea el primer administrador de la empresa. Si no capturas contraseña, se genera y se muestra una vez.
+- **Superadministradores**: lista de cuentas con acceso a la plataforma. Permite crear cuentas, editar el usuario, restablecer la contraseña (mostrada una sola vez si se genera), desactivar y reactivar. La baja es lógica, conserva el historial y cierra las sesiones activas; la cuenta propia no se puede desactivar. Todas las cuentas comparten el mismo acceso de superadministración.
+- **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
+- **Canales por empresa**: captura de credenciales propias, selección del origen y del modo de Telegram (`polling` o `webhook`), activación y modo de prueba. Las credenciales se cifran con AES-256-GCM usando `APP_ENCRYPTION_KEY`; la interface no vuelve a mostrarlas y la API nunca las devuelve.
+- **Seguridad**: las acciones de plataforma quedan en `platform_audit`; las acciones de cada empresa quedan en su propia `audit_log`.
+
+La empresa no configura tokens desde su panel. Su pantalla **Canales** solo muestra el estado y permite activar o desactivar cada canal. Esto mantiene los secretos fuera de las sesiones de cada cliente.
+
+### Administración de la empresa
+
+- **Asistencia**: semana, empleado, jornadas, marcas, exportación CSV.
+- **Empleados**: código, PIN, teléfono, rol y estado. Un empleado inactivo no inicia sesión ni marca.
+- **Ubicaciones**: geocercas con radio. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
+- **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.
+- **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
+- **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.
+- **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones.
+
+### Empleado y kiosco
+
+El empleado entra con código y PIN. La hora de la marca la asigna el servidor. La app puede solicitar geolocalización al marcar; el kiosco se identifica con la etiqueta `Kiosco`, muestra el nombre corto de la empresa y no requiere GPS. Las marcas se ordenan por fecha y hora y se emparejan en jornadas entrada/salida.
+
+## Canales de mensajería
+
+Ambos canales pueden estar activos a la vez. Las credenciales compartidas se configuran en **Plataforma → Canales de Tlapo**. En **Plataforma → Empresas → Canales** se elige por empresa y por canal si usa **Canal de Tlapo** o **Canal propio**; la empresa ve el origen y solo activa o desactiva cada canal. La app y el kiosco funcionan siempre.
+
+Comandos en ambos canales: `ENTRADA`, `SALIDA` (también `1` y `2`), `ESTADO` y compartir ubicación. La ubicación compartida sirve para las marcas de los siguientes 10 minutos. En Telegram, `DESVINCULAR` quita el vínculo del chat.
+
+### Vinculación en canales compartidos
+
+- Cuando el origen es **Canal de Tlapo**, el empleado entra a **Canales** en la app y genera un enlace de un solo uso.
+- **Telegram:** el enlace abre el bot compartido con `/start <código>`.
+- **WhatsApp:** el enlace abre WhatsApp con el mensaje `VINCULAR <código>`.
+- El código vence a los 10 minutos, se guarda hasheado y solo puede usarse una vez.
+- Si un mismo chat o teléfono está vinculado a más de una empresa, el último vínculo consumido queda como contexto activo. La app muestra si está vinculado a esa empresa, a otra o sin vincular, y permite generar un enlace nuevo.
+
+### WhatsApp
+
+- **Canal de Tlapo:** usa la cuenta compartida. Configura credenciales y número público en Plataforma → Canales de Tlapo; registra en Meta el webhook `https://<base>/webhooks/whatsapp` y el campo `messages`.
+- **Canal propio:** usa credenciales de la empresa. Configúralas en Plataforma → Empresas → Canales y registra en Meta el webhook `https://<slug>.<base>/webhooks/whatsapp`.
+- El webhook valida la firma `X-Hub-Signature-256`.
+- En Canal propio, el teléfono del empleado debe coincidir con el número de WhatsApp que escribe; se normaliza el formato mexicano (52/521 + 10 dígitos). En Canal de Tlapo la vinculación se hace desde la app.
+
+### Telegram
+
+- **Canal de Tlapo:** un bot y un poller compartidos. Configura token, usuario del bot, secreto y modo en Plataforma → Canales de Tlapo. Para webhook, registra la URL con:
+
+   ```powershell
+   npm run set-telegram-webhook -- --platform --url https://<base>/webhooks/telegram
+   ```
+
+- **Canal propio:** cada empresa usa su bot (token de BotFather). Por defecto `modo: polling`: el servidor mantiene un poller por empresa; no requiere URL pública ni webhook.
+- Para webhook de un canal propio: cambia el modo en Plataforma → Empresas → Canales y registra la URL con:
+
+   ```powershell
+   npm run set-telegram-webhook -- --company <slug> --url https://<slug>.<base>/webhooks/telegram
+   ```
+
+   El script usa el token y el secreto del canal; el servidor valida `X-Telegram-Bot-Api-Secret-Token`. Para quitar el webhook: `npm run set-telegram-webhook -- --company <slug> --delete`.
+
+- En **Canal propio**, el empleado abre el chat del bot, envía `/start` y comparte su número con el botón **Compartir mi número**. El contacto debe ser del propio usuario y el número debe coincidir con el registrado en la empresa.
+- En **Canal de Tlapo**, el empleado genera el enlace desde **Canales** en la app; no comparte su número con el bot.
+- Cada `update_id` se procesa una sola vez por empresa. Solo se atienden chats privados; los grupos reciben un aviso.
+- En modo polling el servidor llama a `deleteWebhook` y descarta actualizaciones pendientes al arrancar. No uses polling y webhook a la vez.
+
+Los mensajes de canal inactivo responden un aviso. Un canal activo pero sin credenciales queda marcado como **Falta configurar** y no registra marcas.
+
+## Variables de entorno
+
+Copia `.env.example` y ajusta:
+
+| Variable | Uso | Valor por defecto |
+|---|---|---|
+| `PORT` | Puerto HTTP | `3000` |
+| `HOST` | Interfaz de escucha | `127.0.0.1` |
+| `BASE_DOMAIN` | Dominio base; las empresas usan `<slug>.<BASE_DOMAIN>` | `localhost` |
+| `PLATFORM_HOST` | Host adicional para la plataforma | vacío |
+| `APP_TZ` | Zona horaria por defecto para empresas nuevas | `America/Mexico_City` |
+| `APP_COUNTRY` | País por defecto para empresas nuevas | `MX` |
+| `DATABASE_URL` | Conexión PostgreSQL | — |
+| `DB_SCHEMA` | Esquema existente de las tablas | `public` |
+| `PG_POOL_MAX` | Conexiones máximas del pool | `10` |
+| `PLATFORM_ADMIN_USERNAME` | Usuario del primer superadministrador | `superadmin` |
+| `PLATFORM_ADMIN_PASSWORD` | Contraseña del primer superadministrador | se genera |
+| `APP_ENCRYPTION_KEY` | Clave estable para cifrar credenciales de canales | — |
+| `SESSION_ADMIN_HOURS` | Duración de sesión de administración de empresa | `8` |
+| `SESSION_EMPLOYEE_DAYS` | Duración de sesión de empleado | `30` |
+| `SESSION_PLATFORM_HOURS` | Duración de sesión de plataforma | `8` |
+| `COOKIE_SECURE` | `1`, `0` o `auto` | `auto` |
+| `TRUST_PROXY` | `1` detrás de un proxy confiable | `0` |
+| `ADMIN_BACKDATE_DAYS` | Días hacia atrás para marcas manuales | `90` |
+| `AUTH_MAX_FAILURES` / `AUTH_WINDOW_MINUTES` | Límite de intentos fallidos | `10` / `15` |
+| `TEST_DATABASE_URL` | Base separada para pruebas | — |
+| `PG_DUMP` | Ruta a `pg_dump` si no está en PATH | se autodetecta |
+
+`PLATFORM_ADMIN_PASSWORD` y `PLATFORM_ADMIN_USERNAME` solo se usan si no existe ningún superadministrador. Después, las altas y los cambios de usuario o contraseña se hacen desde la vista **Superadministradores** de la plataforma; `npm run set-platform-password` queda como recuperación por consola. Lo mismo aplica a los administradores de empresa: `PLATFORM_ADMIN_*` no reemplaza el alta de una empresa. `APP_ENCRYPTION_KEY` debe ser estable; si cambia, las credenciales de canales guardadas no podrán descifrarse y habrá que capturarlas de nuevo. Genera una con:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+## Base de datos
+
+- `companies` define cada empresa (`slug`, nombre, nombre corto, logo, zona horaria, país, estado). El logo se guarda como data URL validada en la base y se sirve por `/api/company/logo`; el kiosco obtiene el nombre corto por `/api/kiosk/branding`.
+- Las tablas de negocio (`admins`, `employees`, `sites`, `settings`, `punches`, `acceptances`, `audit_log`, `sessions`, `whatsapp_*`, `telegram_*`) llevan `company_id`.
+- `platform_admins`, `platform_sessions`, `platform_audit` son independientes de las empresas.
+- `company_channels` guarda `enabled`, `mode` y la configuración cifrada por empresa. El secreto cifrado incluye `company_id` y canal como datos autenticados, de modo que no se puede trasplantar entre empresas.
+- Las claves foráneas compuestas de `punches`, `acceptances` y `telegram_links` impeden referencias cruzadas entre empresas.
+- La aplicación no usa Row-Level Security todavía: el aislamiento se hace con `company_id` en cada consulta y con sesiones ligadas a la empresa, y está cubierto por la suite de pruebas. Para producción con muchos clientes o requisitos más estrictos, conviene añadir RLS como defensa adicional.
+
+## Operación y seguridad
+
+- **Respaldos**: `npm run backup` usa `pg_dump` y crea un archivo comprimido personalizado en `data/backups/tlapo-<fecha>.dump`. Restaura con `pg_restore --no-owner --no-privileges --dbname <DATABASE_URL> <archivo>`. El respaldo cubre toda la base (todas las empresas). Programa el comando con el Programador de tareas o cron, con retención definida.
+- **Contraseñas**:
+  - Superadministrador de plataforma: usa la vista **Superadministradores** del panel de plataforma para crear cuentas, editar el usuario, restablecer la contraseña y desactivar o reactivar. Como recuperación por consola: `npm run set-platform-password -- --username superadmin --password "..."`. Si no existe y no hay otros, lo crea; no crea usuarios nuevos si ya hay otros.
+  - Administrador de una empresa: `npm run set-admin-password -- --company <slug> --username <usuario> --password "..."`. Crea el administrador si no existe dentro de la empresa.
+- **Webhook de Telegram**: el script de la sección de canales. Los webhooks deben usar HTTPS público.
+- **CSRF**: todas las rutas `/api/*` que no son GET/HEAD/OPTIONS requieren la cabecera interna `X-Requested-With: reloj-checador`, que envían las interfaces. Los webhooks verifican su propia firma o secreto.
+- **Sesiones y contraseñas**: PIN y contraseñas con hash scrypt; sesiones en base con token hasheado. Las sesiones de empleado se invalidan al desactivar al empleado. En plataforma, desactivar una cuenta o restablecer su contraseña cierra sus sesiones; al cambiar la contraseña propia se conserva la sesión actual.
+- **Cifrado**: las credenciales de canales se cifran con AES-256-GCM; los secretos no se devuelven en las respuestas de estado.
+- **Privacidad**: el archivo `public/privacidad.html` sigue siendo una **plantilla**. En un escenario multiempresa cada empresa debe tener su propio aviso de privacidad y, cuando corresponda, un contrato como encargado del tratamiento. Antes de operar con personal real hay que completar y publicar el aviso de cada empresa y revisar los lineamientos internos; esta versión no tiene todavía un editor de aviso por empresa.
+
+## Pruebas
+
+```powershell
+npm test
+```
+
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+
+## Despliegue en un servidor
+
+- Instala Node 24, PostgreSQL 14+ (o superior) y un proxy inverso con HTTPS (por ejemplo Caddy o Nginx).
+- Crea DNS:
+  - `A`/`AAAA` para el dominio base;
+  - comodín `*.<base>` para las empresas;
+  - opcionalmente `admin.<base>` si quieres un host de plataforma dedicado (el servidor también lo reconoce como plataforma).
+- Emite un certificado TLS que cubra el dominio base y el comodín (por ejemplo con un desafío DNS del proveedor).
+- El proxy debe reenviar la cabecera `Host` original y `X-Forwarded-Proto`. Configura `TRUST_PROXY=1`, `COOKIE_SECURE=auto`, `HOST=127.0.0.1` y deja la app detrás del proxy.
+- Define `BASE_DOMAIN=tu-dominio.mx`, la base PostgreSQL y el esquema. La plataforma queda en `https://tu-dominio.mx` y cada empresa en `https://<slug>.tu-dominio.mx`.
+- Gestiona el proceso con un servicio (systemd, NSSM, PM2 u equivalente) que reinicie la app si falla.
+- El endpoint `/api/health` sirve para monitoreo básico. No hay métricas ni alertas integradas; revisa logs y define respaldos programados.
+- Si vas a atender cientos de empresas con Telegram, prefiere webhooks por empresa sobre polling y considera mover los pollers o la base a infraestructura dedicada. Con la implementación actual cada empresa con bot en modo polling mantiene su propio poller en el proceso.
+- No expongas PostgreSQL a internet abiertamente. Usa una red privada, firewall y SSL para la conexión.
+
+## Estructura
+
+```text
+server.js                 punto de entrada
+src/app.js                servidor HTTP, resolución por host, rutas, panel y APIs
+src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
+src/channels.js           credenciales cifradas y estado de canales por empresa
+src/domain.js             checadas, secuencias, reportes, aceptación y bitácora
+src/auth.js               hash de PIN/contraseña, sesiones y cookies
+src/whatsapp.js           webhook, comandos y ubicación por WhatsApp
+src/telegram.js           bot de Telegram: polling, webhook, comandos, contacto y ubicación
+src/geo.js                geocercas y etiquetas de ubicación
+src/time.js               zona horaria y llaves de semana
+src/rateLimit.js          límite de intentos fallidos
+public/                   PWA, kiosco, administración y plataforma
+scripts/backup-db.js      respaldo con pg_dump
+scripts/set-platform-password.js / set-admin-password.js
+scripts/set-telegram-webhook.js
+tests/                    pruebas automatizadas
+docs/                     cumplimiento y lineamientos internos
+```
+
+## Límites conocidos
+
+- No hay autoservicio de alta de empresas: las crea el superadministrador. Tampoco hay facturación ni planes.
+- No hay borrado definitivo de empresas; se activan o suspenden. La eliminación de datos por empresa y la retención automatizada están pendientes.
+- No hay borrado físico de superadministradores; se desactivan para conservar la bitácora y se pueden reactivar. Una cuenta desactivada conserva su usuario.
+- Un mismo chat o teléfono solo puede tener una empresa activa a la vez en un canal compartido; para cambiar de empresa se genera un vínculo nuevo desde la app correspondiente.
+- La empresa no captura credenciales de canal; lo hace la plataforma. Tampoco hay pantalla para agregar más administradores dentro de la empresa: existe un administrador inicial y se pueden crear o actualizar usuarios con el script de contraseñas. Las cuentas de superadministración se crean, editan, desactivan y reactivan desde la vista Superadministradores de la plataforma.
+- El logo y el nombre corto de cada empresa se configuran desde Plataforma; la cuenta de administración de la empresa no los edita.
+- El aviso de privacidad es una plantilla global; falta configurarlo por empresa.
+- No hay Row-Level Security en PostgreSQL; el aislamiento es por `company_id`, sesiones y pruebas de aplicación.
+- Solo hay subdominios por empresa; no hay dominios personalizados.
+- No hay monitoreo, métricas ni alertas integradas, ni cola de trabajos. Los pollers de Telegram viven en el proceso de la app.
+- El modo `polling` de Telegram no requiere URL pública, pero el servidor necesita salida a internet. Los webhooks de WhatsApp y Telegram necesitan HTTPS público.
+
+## Cumplimiento y aviso de privacidad
+
+El sistema implementa los elementos técnicos del registro de jornada: hora del servidor, conservación de la bitácora, correcciones justificadas, aceptación del reporte semanal y exportación. No es asesoría legal ni una certificación. Revisa `docs/cumplimiento.md` y adapta `docs/lineamientos-internos.md`; ambos documentos son plantillas y deben revisarse con el área legal y de recursos humanos de cada empresa. La reforma al artículo 132, fracción XXXIV de la LFT y las disposiciones generales de la STPS son el marco que debe confirmarse antes de operar con personal real.

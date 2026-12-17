@@ -1,0 +1,617 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const time = require('./time');
+
+const DAY_MS = 86400000;
+
+function publicEmployee(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    role: row.role || '',
+    active: !!row.active
+  };
+}
+
+function adminEmployee(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    role: row.role || '',
+    phone: row.phone || '',
+    active: !!row.active,
+    telegramLinked: !!row.telegram_linked,
+    createdAt: row.created_at,
+    deactivatedAt: row.deactivated_at || null
+  };
+}
+
+async function writeAudit(db, entry) {
+  if (!entry || !entry.companyId) throw new Error('writeAudit requiere companyId');
+  await db.prepare(
+    'INSERT INTO audit_log (company_id, at, actor_type, actor_id, actor_label, action, entity, entity_id, details, ip) VALUES (?,?,?,?,?,?,?,?,?,?)'
+  ).run(
+    entry.companyId,
+    entry.at || Date.now(),
+    entry.actorType || 'system',
+    entry.actorId === undefined ? null : entry.actorId,
+    entry.actorLabel || null,
+    entry.action,
+    entry.entity || null,
+    entry.entityId === undefined || entry.entityId === null ? null : String(entry.entityId),
+    entry.details === undefined ? null : JSON.stringify(entry.details),
+    entry.ip || null
+  );
+}
+
+async function getSetting(db, companyId, key, fallback = null) {
+  const row = await db.prepare('SELECT value FROM settings WHERE company_id = ? AND key = ?').get(companyId, key);
+  return row ? row.value : fallback;
+}
+
+async function setSetting(db, companyId, key, value) {
+  await db.prepare(
+    'INSERT INTO settings (company_id, key, value) VALUES (?, ?, ?) ON CONFLICT (company_id, key) DO UPDATE SET value = excluded.value'
+  ).run(companyId, key, String(value));
+}
+
+function sortPunches(list) {
+  return list.slice().sort((a, b) => a.at - b.at || a.id - b.id);
+}
+
+async function activePunches(db, companyId, employeeId) {
+  const rows = await db.prepare(
+    "SELECT * FROM punches WHERE company_id = ? AND employee_id = ? AND status = 'active' ORDER BY at ASC, id ASC"
+  ).all(companyId, employeeId);
+  return sortPunches(rows);
+}
+
+async function lastActivePunch(db, companyId, employeeId) {
+  return db.prepare(
+    "SELECT * FROM punches WHERE company_id = ? AND employee_id = ? AND status = 'active' ORDER BY at DESC, id DESC LIMIT 1"
+  ).get(companyId, employeeId);
+}
+
+function nextKindFrom(last) {
+  return last && last.kind === 'in' ? 'out' : 'in';
+}
+
+function isValidSequence(punches) {
+  let previous = null;
+  for (const punch of punches) {
+    if (!punch || (punch.kind !== 'in' && punch.kind !== 'out')) return false;
+    if (!previous) {
+      if (punch.kind !== 'in') return false;
+    } else if (punch.kind === previous.kind) {
+      return false;
+    }
+    previous = punch;
+  }
+  return true;
+}
+
+function pairPunches(punches) {
+  const pairs = [];
+  let openIn = null;
+  for (const punch of sortPunches(punches)) {
+    if (punch.kind === 'in') {
+      openIn = punch;
+    } else if (punch.kind === 'out' && openIn) {
+      pairs.push({
+        in: openIn,
+        out: punch,
+        totalMs: Math.max(0, punch.at - openIn.at),
+        open: false
+      });
+      openIn = null;
+    }
+  }
+  if (openIn) {
+    pairs.push({ in: openIn, out: null, totalMs: 0, open: true });
+  }
+  return pairs;
+}
+
+function formatHours(ms) {
+  const hours = ms / 3600000;
+  if (!(hours > 0)) return '0 h';
+  let text = hours.toFixed(1);
+  if (text.endsWith('.0')) text = text.slice(0, -2);
+  return text + ' h';
+}
+
+async function registerPunch(db, options) {
+  const {
+    companyId,
+    employeeId,
+    kind = 'auto',
+    source,
+    note = null,
+    ip = null,
+    device = null,
+    waMessageId = null,
+    locationKind = 'unknown',
+    locationLabel = null,
+    locationSiteId = null,
+    lat = null,
+    lon = null,
+    accuracyM = null,
+    now = Date.now()
+  } = options;
+  if (!companyId) throw new Error('registerPunch requiere companyId');
+
+  return db.tx(async (tx) => {
+    // Bloquea al empleado para serializar checadas concurrentes del mismo empleado.
+    const employee = await tx.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, employeeId);
+    if (!employee) return { ok: false, error: 'not_found', message: 'Empleado no encontrado' };
+    if (!employee.active) return { ok: false, error: 'inactive', message: 'El empleado está inactivo' };
+
+    const last = await lastActivePunch(tx, companyId, employeeId);
+    const expected = nextKindFrom(last);
+    if (kind !== 'auto' && kind !== expected) {
+      return {
+        ok: false,
+        error: 'sequence',
+        expected,
+        last,
+        message: expected === 'in'
+          ? 'No hay una entrada abierta para registrar la salida'
+          : 'Ya existe una entrada abierta; primero registra la salida'
+      };
+    }
+
+    const insert = await tx.prepare(
+      "INSERT INTO punches (company_id, employee_id, kind, at, source, status, note, location_kind, location_label, location_site_id, lat, lon, accuracy_m, created_at, ip, device, wa_message_id) VALUES (?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (company_id, wa_message_id) DO NOTHING RETURNING id"
+    ).run(
+      companyId, employeeId, expected, now, source, note,
+      locationKind || 'unknown', locationLabel, locationSiteId, lat, lon, accuracyM,
+      now, ip, device, waMessageId
+    );
+
+    if (!insert.rows.length) {
+      if (waMessageId) {
+        const existing = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND wa_message_id = ?').get(companyId, waMessageId);
+        if (existing) return { ok: true, punch: existing, kind: existing.kind, nextKind: nextKindFrom(existing), duplicate: true };
+      }
+      throw new Error('No se pudo registrar la marca');
+    }
+
+    const punch = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ?').get(companyId, insert.lastInsertRowid);
+    await writeAudit(tx, {
+      companyId,
+      actorType: 'employee',
+      actorId: employee.id,
+      actorLabel: employee.name,
+      action: 'punch.created',
+      entity: 'punch',
+      entityId: punch.id,
+      details: { kind: expected, source, at: now, employeeCode: employee.code, locationKind: locationKind || 'unknown' },
+      ip
+    });
+    return { ok: true, punch, kind: expected, nextKind: expected === 'in' ? 'out' : 'in' };
+  });
+}
+
+async function insertManualPunch(db, options) {
+  const {
+    companyId,
+    employeeId,
+    kind,
+    at,
+    note,
+    adminId,
+    ip = null,
+    now = Date.now(),
+    backdateDays = 90
+  } = options;
+  if (!companyId) throw new Error('insertManualPunch requiere companyId');
+
+  if (kind !== 'in' && kind !== 'out') {
+    return { ok: false, error: 'invalid_kind', message: 'El tipo de registro es inválido' };
+  }
+  if (!Number.isFinite(at)) {
+    return { ok: false, error: 'invalid_time', message: 'La fecha y hora son inválidas' };
+  }
+  if (typeof note !== 'string' || note.trim().length < 3) {
+    return { ok: false, error: 'missing_reason', message: 'Indica el motivo de la corrección' };
+  }
+  if (at > now + 2 * 60000) {
+    return { ok: false, error: 'future', message: 'No se pueden registrar marcas en el futuro' };
+  }
+  if (at < now - backdateDays * DAY_MS) {
+    return { ok: false, error: 'too_old', message: 'La fecha está fuera del periodo permitido para correcciones' };
+  }
+
+  return db.tx(async (tx) => {
+    const employee = await tx.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, employeeId);
+    if (!employee) return { ok: false, error: 'not_found', message: 'Empleado no encontrado' };
+
+    const active = await activePunches(tx, companyId, employeeId);
+    if (active.some((p) => p.at === at)) {
+      return { ok: false, error: 'duplicate_time', message: 'Ya existe una marca activa en esa fecha y hora' };
+    }
+
+    const candidate = { id: Number.MAX_SAFE_INTEGER, kind, at, employee_id: employeeId, status: 'active' };
+    const nextSequence = sortPunches(active.concat([candidate]));
+    if (!isValidSequence(nextSequence)) {
+      return {
+        ok: false,
+        error: 'sequence',
+        message: 'La marca rompe la secuencia entrada/salida. Ajusta primero las marcas necesarias.'
+      };
+    }
+
+    const insert = await tx.prepare(
+      "INSERT INTO punches (company_id, employee_id, kind, at, source, status, note, created_at, created_by, ip) VALUES (?,?,?,?,'admin','active',?,?,?,?) RETURNING id"
+    ).run(companyId, employeeId, kind, at, note.trim().slice(0, 300), now, adminId, ip);
+    const punch = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ?').get(companyId, insert.lastInsertRowid);
+
+    await writeAudit(tx, {
+      companyId,
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'punch.created_manual',
+      entity: 'punch',
+      entityId: punch.id,
+      details: { employeeId, employeeCode: employee.code, kind, at, note: note.trim(), createdAt: now },
+      ip
+    });
+    return { ok: true, punch };
+  });
+}
+
+async function voidPunch(db, options) {
+  const { companyId, punchId, reason, adminId, ip = null, now = Date.now() } = options;
+  if (!companyId) throw new Error('voidPunch requiere companyId');
+  if (typeof reason !== 'string' || reason.trim().length < 3) {
+    return { ok: false, error: 'missing_reason', message: 'Indica el motivo de la anulación' };
+  }
+
+  return db.tx(async (tx) => {
+    const base = await tx.prepare('SELECT employee_id FROM punches WHERE company_id = ? AND id = ?').get(companyId, punchId);
+    if (!base) return { ok: false, error: 'not_found', message: 'Marca no encontrada' };
+    await tx.prepare('SELECT id FROM employees WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, base.employee_id);
+    const punch = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, punchId);
+    if (!punch) return { ok: false, error: 'not_found', message: 'Marca no encontrada' };
+    if (punch.status === 'voided') return { ok: false, error: 'already_voided', message: 'La marca ya está anulada' };
+
+    const remaining = (await activePunches(tx, companyId, punch.employee_id)).filter((p) => p.id !== punch.id);
+    if (!isValidSequence(remaining)) {
+      return {
+        ok: false,
+        error: 'sequence',
+        message: 'Al anular esta marca la secuencia quedaría inválida. Corrige primero las marcas necesarias.'
+      };
+    }
+
+    await tx.prepare(
+      "UPDATE punches SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ? WHERE company_id = ? AND id = ?"
+    ).run(reason.trim().slice(0, 300), now, adminId, companyId, punch.id);
+
+    await writeAudit(tx, {
+      companyId,
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'punch.voided',
+      entity: 'punch',
+      entityId: punch.id,
+      details: { employeeId: punch.employee_id, kind: punch.kind, at: punch.at, reason: reason.trim() },
+      ip
+    });
+    return { ok: true, punch: await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ?').get(companyId, punch.id) };
+  });
+}
+
+async function buildWeekReport(db, options) {
+  const { companyId, employeeId, weekStart, tz, now = Date.now() } = options;
+  if (!companyId) throw new Error('buildWeekReport requiere companyId');
+  const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ?').get(companyId, employeeId);
+  if (!employee) return null;
+
+  const weekEnd = time.addDateKey(weekStart, 6);
+  const allActive = await activePunches(db, companyId, employeeId);
+  const allPairs = pairPunches(allActive);
+
+  const inWeek = (pair) => {
+    const key = time.dateKey(pair.in.at, tz);
+    return key >= weekStart && key <= weekEnd;
+  };
+
+  const pairs = allPairs.filter(inWeek).map((pair) => {
+    const dateKeyValue = time.dateKey(pair.in.at, tz);
+    return {
+      inId: pair.in.id,
+      outId: pair.out ? pair.out.id : null,
+      inAt: pair.in.at,
+      outAt: pair.out ? pair.out.at : null,
+      dateKey: dateKeyValue,
+      inTime: time.timeLabel(pair.in.at, tz),
+      outTime: pair.out ? time.timeLabel(pair.out.at, tz) : null,
+      totalMs: pair.totalMs,
+      open: pair.open,
+      sourceIn: pair.in.source,
+      sourceOut: pair.out ? pair.out.source : null,
+      inLocationKind: pair.in.location_kind || 'unknown',
+      inLocationLabel: pair.in.location_label || null,
+      outLocationKind: pair.out ? (pair.out.location_kind || 'unknown') : null,
+      outLocationLabel: pair.out ? (pair.out.location_label || null) : null
+    };
+  });
+
+  const openAll = allPairs.find((pair) => pair.open) || null;
+  const open = openAll && inWeek(openAll)
+    ? {
+        inId: openAll.in.id,
+        at: openAll.in.at,
+        dateKey: time.dateKey(openAll.in.at, tz),
+        sinceMs: Math.max(0, now - openAll.in.at)
+      }
+    : null;
+
+  const totalMs = pairs.reduce((sum, pair) => sum + pair.totalMs, 0);
+  const workedDays = new Set(
+    pairs.filter((pair) => !pair.open && pair.totalMs > 0).map((pair) => pair.dateKey)
+  ).size;
+
+  const canonical = JSON.stringify({
+    employeeId: employee.id,
+    weekStart,
+    weekEnd,
+    totalMs,
+    openIn: open ? open.at : null,
+    pairs: pairs.map((pair) => ({
+      inId: pair.inId,
+      outId: pair.outId,
+      inAt: pair.inAt,
+      outAt: pair.outAt,
+      inLocationKind: pair.inLocationKind,
+      outLocationKind: pair.outLocationKind
+    }))
+  });
+  const hash = crypto.createHash('sha256').update(canonical).digest('hex');
+
+  const acceptanceRow = await db.prepare(
+    'SELECT * FROM acceptances WHERE company_id = ? AND employee_id = ? AND period_start = ? ORDER BY accepted_at DESC, id DESC LIMIT 1'
+  ).get(companyId, employeeId, weekStart);
+  const acceptance = acceptanceRow
+    ? {
+        acceptedAt: acceptanceRow.accepted_at,
+        hash: acceptanceRow.report_hash,
+        matches: acceptanceRow.report_hash === hash,
+        method: acceptanceRow.method
+      }
+    : null;
+
+  return {
+    employee: publicEmployee(employee),
+    weekStart,
+    weekEnd,
+    tz,
+    pairs,
+    totalMs,
+    workedDays,
+    open,
+    hash,
+    generatedAt: now,
+    acceptance
+  };
+}
+
+async function buildEmployeeOverview(db, options) {
+  const { companyId, employee, weekStart, tz, now = Date.now() } = options;
+  if (!companyId) throw new Error('buildEmployeeOverview requiere companyId');
+  const last = await lastActivePunch(db, companyId, employee.id);
+  const report = await buildWeekReport(db, { companyId, employeeId: employee.id, weekStart, tz, now });
+  const recent = await db.prepare(
+    "SELECT id, kind, at, source, note, status, location_kind, location_label, lat, lon, accuracy_m, created_at FROM punches WHERE company_id = ? AND employee_id = ? AND status = 'active' ORDER BY at DESC, id DESC LIMIT 8"
+  ).all(companyId, employee.id);
+
+  return {
+    employee: publicEmployee(employee),
+    now,
+    tz,
+    nextKind: nextKindFrom(last),
+    open: last && last.kind === 'in' ? { at: last.at, sinceMs: Math.max(0, now - last.at) } : null,
+    recent: recent.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      at: p.at,
+      source: p.source,
+      note: p.note || null,
+      locationKind: p.location_kind || 'unknown',
+      locationLabel: p.location_label || null,
+      lat: p.lat === null || p.lat === undefined ? null : p.lat,
+      lon: p.lon === null || p.lon === undefined ? null : p.lon,
+      accuracyM: p.accuracy_m === null || p.accuracy_m === undefined ? null : p.accuracy_m
+    })),
+    report
+  };
+}
+
+async function buildAdminWeek(db, options) {
+  const { companyId, weekStart, tz, now = Date.now() } = options;
+  if (!companyId) throw new Error('buildAdminWeek requiere companyId');
+  const weekEnd = time.addDateKey(weekStart, 6);
+  const employees = await db.prepare(
+    'SELECT * FROM employees WHERE company_id = ? ORDER BY active DESC, LOWER(name) ASC, id ASC'
+  ).all(companyId);
+
+  const reports = [];
+  for (const employee of employees) {
+    reports.push(await buildWeekReport(db, { companyId, employeeId: employee.id, weekStart, tz, now }));
+  }
+
+  const range = time.weekRangeUtc(weekStart, tz);
+  const rawPunches = await db.prepare(`
+    SELECT p.*, e.code AS employee_code, e.name AS employee_name
+    FROM punches p JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
+    WHERE p.company_id = ? AND p.at >= ? AND p.at < ?
+    ORDER BY p.at DESC, p.id DESC
+  `).all(companyId, range.startMs, range.endMs);
+
+  const punches = rawPunches.map((p) => ({
+    id: p.id,
+    employeeId: p.employee_id,
+    employeeCode: p.employee_code,
+    employeeName: p.employee_name,
+    kind: p.kind,
+    at: p.at,
+    dateKey: time.dateKey(p.at, tz),
+    time: time.timeLabel(p.at, tz),
+    source: p.source,
+    status: p.status,
+    note: p.note || null,
+    voidReason: p.void_reason || null,
+    createdAt: p.created_at,
+    voidedAt: p.voided_at || null,
+    device: p.device || null,
+    locationKind: p.location_kind || 'unknown',
+    locationLabel: p.location_label || null,
+    locationSiteId: p.location_site_id || null,
+    lat: p.lat === null || p.lat === undefined ? null : p.lat,
+    lon: p.lon === null || p.lon === undefined ? null : p.lon,
+    accuracyM: p.accuracy_m === null || p.accuracy_m === undefined ? null : p.accuracy_m
+  }));
+
+  const totals = new Map();
+  for (const report of reports) {
+    for (const pair of report.pairs) {
+      if (pair.open) continue;
+      totals.set(pair.dateKey, (totals.get(pair.dateKey) || 0) + pair.totalMs);
+    }
+  }
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const key = time.addDateKey(weekStart, i);
+    days.push({ dateKey: key, totalMs: totals.get(key) || 0 });
+  }
+
+  return {
+    weekStart,
+    weekEnd,
+    tz,
+    now,
+    employees: reports,
+    punches,
+    days
+  };
+}
+
+async function acceptReport(db, options) {
+  const {
+    companyId,
+    employeeId,
+    weekStart,
+    hash,
+    method = 'web',
+    ip = null,
+    userAgent = null,
+    tz,
+    now = Date.now()
+  } = options;
+  if (!companyId) throw new Error('acceptReport requiere companyId');
+
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) {
+    return { ok: false, error: 'invalid_hash', message: 'El hash del reporte es inválido' };
+  }
+  if (weekStart > time.weekStartKey(now, tz)) {
+    return { ok: false, error: 'future', message: 'No se puede aceptar una semana futura' };
+  }
+
+  return db.tx(async (tx) => {
+    const employee = await tx.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, employeeId);
+    if (!employee) return { ok: false, error: 'not_found', message: 'Empleado no encontrado' };
+
+    const report = await buildWeekReport(tx, { companyId, employeeId, weekStart, tz, now });
+    if (report.hash !== hash) {
+      return { ok: false, error: 'stale', message: 'El reporte cambió; vuelve a revisarlo', report };
+    }
+    if (report.pairs.length === 0) {
+      return { ok: false, error: 'empty', message: 'No hay registros en esa semana' };
+    }
+
+    const existing = await tx.prepare(
+      'SELECT * FROM acceptances WHERE company_id = ? AND employee_id = ? AND period_start = ? AND report_hash = ? ORDER BY accepted_at DESC, id DESC LIMIT 1'
+    ).get(companyId, employeeId, weekStart, hash);
+    if (existing) {
+      return {
+        ok: true,
+        already: true,
+        acceptance: {
+          id: existing.id,
+          acceptedAt: existing.accepted_at,
+          hash: existing.report_hash,
+          periodStart: existing.period_start,
+          periodEnd: existing.period_end
+        }
+      };
+    }
+
+    const snapshot = JSON.stringify({
+      employee: report.employee,
+      weekStart: report.weekStart,
+      weekEnd: report.weekEnd,
+      pairs: report.pairs,
+      totalMs: report.totalMs,
+      open: report.open,
+      hash: report.hash,
+      generatedAt: report.generatedAt
+    });
+
+    const insert = await tx.prepare(
+      'INSERT INTO acceptances (company_id, employee_id, period_start, period_end, report_hash, accepted_at, method, ip, user_agent, snapshot) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id'
+    ).run(companyId, employeeId, weekStart, report.weekEnd, hash, now, method, ip, userAgent, snapshot);
+
+    await writeAudit(tx, {
+      companyId,
+      actorType: 'employee',
+      actorId: employee.id,
+      actorLabel: employee.name,
+      action: 'report.accepted',
+      entity: 'acceptance',
+      entityId: insert.lastInsertRowid,
+      details: { weekStart, weekEnd: report.weekEnd, hash, totalMs: report.totalMs },
+      ip
+    });
+
+    return {
+      ok: true,
+      already: false,
+      acceptance: {
+        id: insert.lastInsertRowid,
+        acceptedAt: now,
+        hash,
+        periodStart: weekStart,
+        periodEnd: report.weekEnd
+      }
+    };
+  });
+}
+
+module.exports = {
+  DAY_MS,
+  publicEmployee,
+  adminEmployee,
+  writeAudit,
+  getSetting,
+  setSetting,
+  sortPunches,
+  activePunches,
+  lastActivePunch,
+  nextKindFrom,
+  isValidSequence,
+  pairPunches,
+  formatHours,
+  registerPunch,
+  insertManualPunch,
+  voidPunch,
+  buildWeekReport,
+  buildEmployeeOverview,
+  buildAdminWeek,
+  acceptReport
+};

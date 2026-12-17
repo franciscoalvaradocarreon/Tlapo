@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2eee5">
+  <script src="/assets/theme-init.js"></script>
+  <meta name="description" content="Administración de Tlapo">
+  <meta name="robots" content="noindex">
+  <title>Administración · Tlapo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/admin.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app-root" hidden>
+    <aside class="sidebar">
+      <div class="brand" data-theme-no-toggle>
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+          <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+          <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <div>
+          <div class="brand-name">Tlapo</div>
+          <div class="brand-sub">Administración</div>
+        </div>
+        <div class="company-brand" id="admin-company-brand" role="img" hidden>
+          <img class="company-brand-logo" id="admin-company-logo" alt="" hidden>
+          <span class="company-brand-monogram" id="admin-company-monogram" aria-hidden="true" hidden></span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Principal">
+        <button class="nav-item" type="button" data-view="asistencia">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v5l3 2"></path>
+          </svg>
+          Asistencia
+        </button>
+        <button class="nav-item" type="button" data-view="empleados">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          Empleados
+        </button>
+        <button class="nav-item" type="button" data-view="ubicaciones">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"></path>
+            <circle cx="12" cy="10" r="3"></circle>
+          </svg>
+          Ubicaciones
+        </button>
+        <button class="nav-item" type="button" data-view="canales">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+          Canales
+        </button>
+        <button class="nav-item" type="button" data-view="bitacora">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 6h13M8 12h13M8 18h13"></path>
+            <path d="M3 6h.01M3 12h.01M3 18h.01"></path>
+          </svg>
+          Bitácora
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="foot-account">
+          <div class="foot-identity">
+            <strong id="admin-username"></strong>
+            <span>Administración</span>
+          </div>
+          <div class="foot-theme" data-theme-toggle-host></div>
+        </div>
+        <div class="foot-links">
+          <a class="link-btn" href="/kiosk.html" target="_blank" rel="noopener">Abrir kiosco</a>
+          <button class="link-btn" id="password-btn" type="button">Cambiar contraseña</button>
+          <a class="link-btn" href="/privacidad.html" target="_blank" rel="noopener">Privacidad</a>
+        </div>
+        <div class="foot-actions">
+          <button class="btn btn-sm btn-block" id="logout-btn" type="button">Cerrar sesión</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="content-inner">
+        <!-- Asistencia -->
+        <section class="view" id="view-asistencia" data-view="asistencia" aria-labelledby="asistencia-title">
+          <header class="page-head">
+            <div>
+              <h1 id="asistencia-title">Asistencia</h1>
+              <p class="page-sub">Registro semanal de checados</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" id="add-punch-btn" type="button">Agregar registro</button>
+            </div>
+          </header>
+
+          <div class="toolbar">
+            <div class="week-nav">
+              <button class="icon-btn" id="prev-week" type="button" aria-label="Semana anterior">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6"></path>
+                </svg>
+              </button>
+              <span class="week-range" id="week-range"></span>
+              <button class="icon-btn" id="next-week" type="button" aria-label="Semana siguiente">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6"></path>
+                </svg>
+              </button>
+            </div>
+            <label class="field filter-field" for="employee-filter">
+              <span class="field-label">Empleado</span>
+              <select class="select" id="employee-filter"></select>
+            </label>
+          </div>
+
+          <div class="stats-row stats-4">
+            <article class="stat stat-main">
+              <p class="stat-label">Horas de la semana</p>
+              <p class="stat-value" id="stat-total">0 h</p>
+              <p class="stat-caption">Solo jornadas cerradas</p>
+            </article>
+            <article class="stat">
+              <p class="stat-label">Jornadas abiertas</p>
+              <p class="stat-value" id="stat-open">0</p>
+              <p class="stat-caption">Empleados en turno</p>
+            </article>
+            <article class="stat">
+              <p class="stat-label">Reportes aceptados</p>
+              <p class="stat-value" id="stat-accepted">0</p>
+              <p class="stat-caption" id="stat-accepted-caption">De 0 con datos</p>
+            </article>
+            <article class="stat">
+              <p class="stat-label">Marcas exteriores</p>
+              <p class="stat-value" id="stat-external">0</p>
+              <p class="stat-caption" id="stat-external-caption">0 sin ubicación</p>
+            </article>
+          </div>
+
+          <section class="card" aria-labelledby="admin-chart-title">
+            <header class="card-head">
+              <h2 id="admin-chart-title">Horas por día</h2>
+              <p class="card-sub" id="chart-sub"></p>
+            </header>
+            <div class="chart-wrap">
+              <div class="chart-yaxis" id="admin-chart-yaxis" aria-hidden="true"></div>
+              <div class="chart-main">
+                <div class="chart-plot" id="admin-chart-plot" role="img" aria-label="Horas por día"></div>
+                <div class="chart-days" id="admin-chart-days" aria-hidden="true"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="records-title">
+            <header class="card-head">
+              <div>
+                <h2 id="records-title">Checados</h2>
+                <p class="card-sub" id="records-sub"></p>
+              </div>
+              <div class="card-actions">
+                <div class="segmented" role="tablist" aria-label="Tipo de registro">
+                  <button type="button" data-tab="pairs" class="is-active" role="tab" aria-selected="true">Jornadas</button>
+                  <button type="button" data-tab="punches" role="tab" aria-selected="false">Marcas</button>
+                </div>
+                <a class="btn btn-sm" id="export-punches" href="#">Detalle CSV</a>
+                <a class="btn btn-sm" id="export-summary" href="#">Resumen CSV</a>
+              </div>
+            </header>
+            <div class="table-wrap" id="records-table"></div>
+          </section>
+        </section>
+
+        <!-- Empleados -->
+        <section class="view" id="view-empleados" data-view="empleados" aria-labelledby="empleados-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="empleados-title">Empleados</h1>
+              <p class="page-sub">Códigos, PIN y teléfono de mensajería</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" id="add-employee-btn" type="button">Nuevo empleado</button>
+            </div>
+          </header>
+          <section class="card" aria-labelledby="team-title">
+            <header class="card-head">
+              <h2 id="team-title">Equipo</h2>
+              <p class="card-sub" id="employees-sub"></p>
+            </header>
+            <div class="table-wrap" id="employees-table"></div>
+          </section>
+        </section>
+
+        <!-- Bitácora -->
+        <section class="view" id="view-ubicaciones" data-view="ubicaciones" aria-labelledby="ubicaciones-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="ubicaciones-title">Ubicaciones</h1>
+              <p class="page-sub">Geocercas para clasificar los checados</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" id="add-site-btn" type="button">Nueva ubicación</button>
+            </div>
+          </header>
+
+          <section class="card" aria-labelledby="location-settings-title">
+            <header class="card-head">
+              <div>
+                <h2 id="location-settings-title">Control de ubicación</h2>
+                <p class="card-sub">La ubicación se consulta solo cuando el empleado marca</p>
+              </div>
+            </header>
+            <label class="checkbox-line" for="require-location">
+              <input type="checkbox" id="require-location">
+              <span>
+                <strong>Exigir ubicación al marcar desde la app</strong>
+                <span class="field-hint">Si se activa, no se podrá marcar desde la app, WhatsApp o Telegram sin ubicación. El kiosco no requiere GPS.</span>
+              </span>
+            </label>
+          </section>
+
+          <section class="card" aria-labelledby="sites-title">
+            <header class="card-head">
+              <div>
+                <h2 id="sites-title">Ubicaciones de la empresa</h2>
+                <p class="card-sub" id="sites-sub"></p>
+              </div>
+            </header>
+            <div class="table-wrap" id="sites-table"></div>
+          </section>
+        </section>
+
+        <!-- Canales -->
+        <section class="view" id="view-canales" data-view="canales" aria-labelledby="canales-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="canales-title">Canales</h1>
+              <p class="page-sub">Activa o desactiva WhatsApp y Telegram por separado</p>
+            </div>
+          </header>
+
+          <section class="card" aria-labelledby="channels-title">
+            <header class="card-head">
+              <div>
+                <h2 id="channels-title">Canales de mensajería</h2>
+                <p class="card-sub">Pueden estar activos los dos a la vez. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.</p>
+              </div>
+            </header>
+            <p class="notice" id="channel-config-notice" hidden></p>
+            <div class="channel-grid" id="channel-options" role="group" aria-label="Canales de mensajería"></div>
+          </section>
+
+          <section class="card" aria-labelledby="channel-help-title">
+            <header class="card-head">
+              <div>
+                <h2 id="channel-help-title">Cómo marcar por mensajería</h2>
+                <p class="card-sub">La app y el kiosco funcionan siempre, sin importar estos canales</p>
+              </div>
+            </header>
+            <ul class="channel-notes">
+              <li>El empleado envía ENTRADA o SALIDA; también puede consultar ESTADO y compartir su ubicación.</li>
+              <li>WhatsApp y Telegram pueden usar el canal compartido de Tlapo o uno propio. Si es de Tlapo, el empleado vincula su cuenta desde la app; si es propio, WhatsApp reconoce su teléfono registrado y Telegram requiere compartir su número.</li>
+              <li>La plataforma de Tlapo elige el origen y configura las credenciales y el modo de cada canal; desde aquí solo se activan o desactivan.</li>
+              <li>Si un canal está activo pero le faltan credenciales, aparecerá como “Falta configurar” y no podrá registrar marcas hasta que la plataforma las complete.</li>
+              <li>Si “Exigir ubicación” está activo en Ubicaciones, el empleado debe compartir su ubicación antes de marcar por cualquiera de los dos canales.</li>
+            </ul>
+          </section>
+        </section>
+
+        <!-- Bitácora -->
+        <section class="view" id="view-bitacora" data-view="bitacora" aria-labelledby="bitacora-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="bitacora-title">Bitácora</h1>
+              <p class="page-sub">Movimientos administrativos y accesos recientes</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" id="refresh-audit-btn" type="button">Actualizar</button>
+            </div>
+          </header>
+          <section class="card" aria-labelledby="audit-title">
+            <header class="card-head">
+              <h2 id="audit-title">Últimos movimientos</h2>
+              <p class="card-sub" id="audit-sub"></p>
+            </header>
+            <div class="table-wrap" id="audit-table"></div>
+          </section>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="modal" id="punch-dialog" aria-labelledby="punch-dialog-title">
+    <form id="punch-form" novalidate>
+      <div class="modal-head">
+        <h2 id="punch-dialog-title">Agregar registro</h2>
+        <p>Para corregir una marca olvidada. La hora y el motivo quedan en la bitácora.</p>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="manual-employee">
+            <span class="field-label">Empleado</span>
+            <select class="select" id="manual-employee"></select>
+          </label>
+          <label class="field" for="manual-kind">
+            <span class="field-label">Tipo</span>
+            <select class="select" id="manual-kind">
+              <option value="in">Entrada</option>
+              <option value="out">Salida</option>
+            </select>
+          </label>
+          <label class="field" for="manual-date">
+            <span class="field-label">Fecha</span>
+            <input class="input" id="manual-date" type="date" required>
+          </label>
+          <label class="field" for="manual-time">
+            <span class="field-label">Hora</span>
+            <input class="input" id="manual-time" type="time" required>
+          </label>
+        </div>
+        <label class="field" for="manual-reason">
+          <span class="field-label">Motivo</span>
+          <textarea class="textarea" id="manual-reason" maxlength="300" placeholder="Ej. Olvidó marcar salida el 11 de diciembre" required></textarea>
+        </label>
+        <p class="form-error" id="manual-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="manual-save" type="submit">Agregar registro</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="void-dialog" aria-labelledby="void-dialog-title">
+    <form id="void-form" novalidate>
+      <div class="modal-head">
+        <h2 id="void-dialog-title">Anular marca</h2>
+        <p>La marca original se conserva en la bitácora con el motivo de la anulación.</p>
+      </div>
+      <div class="modal-body">
+        <p class="notice" id="void-summary"></p>
+        <label class="field" for="void-reason">
+          <span class="field-label">Motivo</span>
+          <textarea class="textarea" id="void-reason" maxlength="300" placeholder="Ej. Marca duplicada por error en el kiosco" required></textarea>
+        </label>
+        <p class="form-error" id="void-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-danger" id="void-save" type="submit">Anular marca</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="employee-dialog" aria-labelledby="employee-dialog-title">
+    <form id="employee-form" novalidate>
+      <div class="modal-head">
+        <h2 id="employee-dialog-title">Nuevo empleado</h2>
+        <p id="employee-dialog-sub">Crea su código y PIN para la app y el kiosco.</p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="emp-id">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="emp-code">
+            <span class="field-label">Código</span>
+            <input class="input" id="emp-code" inputmode="numeric" maxlength="8" placeholder="Ej. 101" autocomplete="off" required>
+          </label>
+          <label class="field" for="emp-pin">
+            <span class="field-label">PIN</span>
+            <input class="input" id="emp-pin" type="password" inputmode="numeric" maxlength="8" placeholder="4 a 8 dígitos" autocomplete="new-password">
+          </label>
+        </div>
+        <label class="field" for="emp-name">
+          <span class="field-label">Nombre</span>
+          <input class="input" id="emp-name" maxlength="80" autocomplete="off" required>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="emp-role">
+            <span class="field-label">Puesto</span>
+            <input class="input" id="emp-role" maxlength="80" placeholder="Opcional" autocomplete="off">
+          </label>
+          <label class="field" for="emp-phone">
+            <span class="field-label">Teléfono (opcional)</span>
+            <input class="input" id="emp-phone" inputmode="tel" maxlength="20" placeholder="10 dígitos" autocomplete="off">
+          </label>
+        </div>
+        <p class="field-hint">Código: 1 a 8 dígitos. PIN: 4 a 8 dígitos. Al editar, deja el PIN vacío para conservar el actual. El teléfono se usa para reconocer al empleado cuando escribe por WhatsApp o para vincularlo al bot de Telegram cuando comparte su número.</p>
+        <label class="field checkbox-field" for="emp-active" id="emp-active-field" hidden>
+          <span class="field-label">Estado</span>
+          <span class="checkbox-line">
+            <input type="checkbox" id="emp-active">
+            <span>Empleado activo</span>
+          </span>
+        </label>
+        <p class="form-error" id="emp-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="emp-save" type="submit">Guardar empleado</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="password-dialog" aria-labelledby="password-dialog-title">
+    <form id="password-form" novalidate>
+      <div class="modal-head">
+        <h2 id="password-dialog-title">Cambiar contraseña</h2>
+        <p>La contraseña debe tener al menos 10 caracteres.</p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="pw-current">
+          <span class="field-label">Contraseña actual</span>
+          <input class="input" id="pw-current" type="password" autocomplete="current-password" required>
+        </label>
+        <label class="field" for="pw-new">
+          <span class="field-label">Contraseña nueva</span>
+          <input class="input" id="pw-new" type="password" autocomplete="new-password" required>
+        </label>
+        <label class="field" for="pw-confirm">
+          <span class="field-label">Repite la contraseña nueva</span>
+          <input class="input" id="pw-confirm" type="password" autocomplete="new-password" required>
+        </label>
+        <p class="form-error" id="pw-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="pw-save" type="submit">Guardar contraseña</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="site-dialog" aria-labelledby="site-dialog-title">
+    <form id="site-form" novalidate>
+      <div class="modal-head">
+        <h2 id="site-dialog-title">Nueva ubicación</h2>
+        <p>Define el área de la empresa para clasificar los checados con GPS.</p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="site-id">
+        <label class="field" for="site-name">
+          <span class="field-label">Nombre</span>
+          <input class="input" id="site-name" maxlength="80" placeholder="Ej. Matriz" autocomplete="off" required>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="site-lat">
+            <span class="field-label">Latitud</span>
+            <input class="input" id="site-lat" inputmode="decimal" placeholder="19.4326" autocomplete="off" required>
+          </label>
+          <label class="field" for="site-lon">
+            <span class="field-label">Longitud</span>
+            <input class="input" id="site-lon" inputmode="decimal" placeholder="-99.1332" autocomplete="off" required>
+          </label>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="site-radius">
+            <span class="field-label">Radio (metros)</span>
+            <input class="input" id="site-radius" inputmode="numeric" placeholder="150" autocomplete="off" required>
+          </label>
+          <div class="field">
+            <span class="field-label">Ubicación del dispositivo</span>
+            <button class="btn btn-block" id="site-use-geo" type="button">Usar mi ubicación actual</button>
+          </div>
+        </div>
+        <p class="field-hint">El área se calcula como un círculo desde esas coordenadas. Necesitas HTTPS o localhost para usar la ubicación del dispositivo.</p>
+        <label class="checkbox-line" for="site-active">
+          <input type="checkbox" id="site-active">
+          <span>Ubicación activa</span>
+        </label>
+        <p class="form-error" id="site-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="site-save" type="submit">Guardar ubicación</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

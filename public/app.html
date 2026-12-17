@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2eee5">
+  <script src="/assets/theme-init.js"></script>
+  <meta name="description" content="Mi checado y mi semana">
+  <title>Mi checado · Tlapo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app-root" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="12.5" stroke="currentColor" stroke-width="1.8"></circle>
+          <circle cx="16" cy="16" r="9.2" stroke="currentColor" stroke-width="1" opacity="0.45"></circle>
+          <path d="M16 9.5V16l4.2 2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <div>
+          <div class="brand-name">Tlapo</div>
+          <div class="brand-sub">Registro de jornada</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Principal">
+        <a href="#checar" class="nav-item" data-view="checar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v5l3 2"></path>
+          </svg>
+          Mi checado
+        </a>
+        <a href="#semana" class="nav-item" data-view="semana">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="17" rx="2"></rect>
+            <path d="M8 2v4M16 2v4M3 10h18"></path>
+          </svg>
+          Mi semana
+        </a>
+        <a href="#canales" class="nav-item" data-view="canales">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1.1 1.1"></path>
+            <path d="M14 11a5 5 0 0 0-7.07 0l-2 2A5 5 0 0 0 12 20l1.1-1.1"></path>
+          </svg>
+          Canales
+        </a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="foot-identity">
+          <strong id="employee-name"></strong>
+          <span id="employee-role"></span>
+        </div>
+        <div class="foot-links">
+          <button class="link-btn" id="install-btn" type="button" hidden>Instalar app</button>
+          <button class="link-btn" id="pin-btn" type="button">Cambiar PIN</button>
+          <a class="link-btn" href="/privacidad.html" target="_blank" rel="noopener">Privacidad</a>
+        </div>
+        <div class="foot-actions">
+          <button class="btn btn-sm btn-block" id="logout-btn" type="button">Cerrar sesión</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="content-inner">
+        <section class="view" id="view-checar" data-view="checar" aria-labelledby="checar-title">
+          <header class="page-head">
+            <div>
+              <h1 id="checar-title">Mi checado</h1>
+              <p class="page-sub">Marca tu entrada y salida</p>
+            </div>
+          </header>
+
+          <div class="check-grid">
+            <section class="punch-panel" aria-label="Reloj de checado">
+              <p class="panel-date" id="panel-date"></p>
+              <div class="clock" role="timer" aria-label="Hora actual">
+                <span class="clock-time" id="clock-time">--:--</span>
+                <span class="clock-sec" id="clock-sec">:--</span>
+              </div>
+              <p class="punch-status" id="punch-status" aria-live="polite"></p>
+              <label class="field punch-field" for="punch-note-input">
+                <span class="field-label">Nota (opcional)</span>
+                <input class="input" id="punch-note-input" maxlength="300" placeholder="Ej. Visita a cliente">
+              </label>
+              <button class="punch-btn" id="punch-btn" type="button">Marcar entrada</button>
+              <p class="punch-note">La hora se registra en el servidor. Tu ubicación se guarda solo al marcar.</p>
+              <p class="punch-location" id="punch-location"></p>
+            </section>
+
+            <section class="ticket" aria-labelledby="ticket-title">
+              <div class="ticket-holes" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div class="ticket-body">
+                <div class="ticket-head">
+                  <div>
+                    <h2 class="ticket-label" id="ticket-title">Tarjeta de checado</h2>
+                    <p class="ticket-name" id="ticket-name"></p>
+                    <p class="ticket-role" id="ticket-role"></p>
+                  </div>
+                  <p class="ticket-date" id="ticket-date"></p>
+                </div>
+                <div class="ticket-main" id="ticket-main"></div>
+                <div class="ticket-foot">
+                  <span>Horas de la semana</span>
+                  <span class="ticket-total" id="ticket-total">0 h</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-semana" data-view="semana" aria-labelledby="semana-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="semana-title">Mi semana</h1>
+              <p class="page-sub">Revisa y acepta tus horarios</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" id="print-btn" type="button">Imprimir</button>
+            </div>
+          </header>
+
+          <div class="toolbar">
+            <div class="week-nav">
+              <button class="icon-btn" id="prev-week" type="button" aria-label="Semana anterior">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6"></path>
+                </svg>
+              </button>
+              <span class="week-range" id="week-range"></span>
+              <button class="icon-btn" id="next-week" type="button" aria-label="Semana siguiente">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="accept-card">
+            <div class="accept-copy">
+              <strong id="accept-title"></strong>
+              <span id="accept-sub"></span>
+            </div>
+            <div class="accept-actions">
+              <button class="btn btn-primary" id="accept-btn" type="button">Aceptar reporte</button>
+            </div>
+          </div>
+
+          <p class="notice" id="open-notice" hidden></p>
+
+          <div class="stats-row">
+            <article class="stat stat-main">
+              <p class="stat-label">Horas completadas</p>
+              <p class="stat-value" id="stat-total">0 h</p>
+              <p class="stat-caption" id="stat-total-caption"></p>
+            </article>
+            <article class="stat">
+              <p class="stat-label">Días con registro</p>
+              <p class="stat-value" id="stat-days">0</p>
+              <p class="stat-caption">De 7 días</p>
+            </article>
+            <article class="stat">
+              <p class="stat-label">Jornada abierta</p>
+              <p class="stat-value" id="stat-open">No</p>
+              <p class="stat-caption" id="stat-open-caption"></p>
+            </article>
+          </div>
+
+          <section class="card" aria-labelledby="week-chart-title">
+            <header class="card-head">
+              <h2 id="week-chart-title">Horas por día</h2>
+              <p class="card-sub" id="week-chart-sub"></p>
+            </header>
+            <div class="chart-wrap">
+              <div class="chart-yaxis" id="week-chart-yaxis" aria-hidden="true"></div>
+              <div class="chart-main">
+                <div class="chart-plot" id="week-chart-plot" role="img" aria-label="Horas por día"></div>
+                <div class="chart-days" id="week-chart-days" aria-hidden="true"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="detail-title">
+            <header class="card-head">
+              <h2 id="detail-title">Jornadas</h2>
+              <p class="card-sub" id="detail-sub"></p>
+            </header>
+            <div class="table-wrap compact" id="week-table"></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-canales" data-view="canales" aria-labelledby="canales-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="canales-title">Canales</h1>
+              <p class="page-sub">Vincula WhatsApp y Telegram a tu cuenta</p>
+            </div>
+          </header>
+
+          <div class="card channel-link-box" id="employee-channel-link" hidden></div>
+          <div class="channel-grid" id="employee-channel-options" role="group" aria-label="Canales de mensajería"></div>
+
+          <p class="field-hint">La app y el kiosco funcionan siempre, sin importar estos canales.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="modal" id="pin-dialog" aria-labelledby="pin-dialog-title">
+    <form id="pin-form" novalidate>
+      <div class="modal-head">
+        <h2 id="pin-dialog-title">Cambiar PIN</h2>
+        <p>Usa de 4 a 8 dígitos. No compartas tu PIN ni tu teléfono registrado.</p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="pin-current">
+          <span class="field-label">PIN actual</span>
+          <input class="input" id="pin-current" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required>
+        </label>
+        <label class="field" for="pin-new">
+          <span class="field-label">PIN nuevo</span>
+          <input class="input" id="pin-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" required>
+        </label>
+        <label class="field" for="pin-confirm">
+          <span class="field-label">Repite el PIN nuevo</span>
+          <input class="input" id="pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" required>
+        </label>
+        <p class="form-error" id="pin-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="pin-save" type="submit">Guardar PIN</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,2731 @@
+'use strict';
+
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+const { createDatabase, ensureSchema } = require('./db');
+const auth = require('./auth');
+const time = require('./time');
+const validators = require('./validators');
+const domain = require('./domain');
+const geo = require('./geo');
+const whatsapp = require('./whatsapp');
+const telegram = require('./telegram');
+const channels = require('./channels');
+const channelLinking = require('./channel_linking');
+const sharedChannels = require('./shared_channels');
+const { createLimiter } = require('./rateLimit');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.pdf': 'application/pdf'
+};
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+};
+
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/;
+const RESERVED_SLUGS = new Set(['admin', 'www', 'api', 'platform', 'app', 'kiosk', 'assets', 'webhooks', 'static', 'favicon']);
+const ADMIN_USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
+const COMPANY_CACHE_TTL_MS = 30_000;
+
+class HttpError extends Error {
+  constructor(status, code, message, extra) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.extra = extra || null;
+  }
+}
+
+function compilePattern(pattern) {
+  const source = pattern.replace(/:[A-Za-z]+/g, (token) => '(?<' + token.slice(1) + '>[^/]+)');
+  return new RegExp('^' + source + '$');
+}
+
+function generatePassword() {
+  return crypto.randomBytes(12).toString('base64url').slice(0, 16);
+}
+
+function normalizeHostHeader(raw) {
+  let host = String(raw || '').trim().toLowerCase();
+  if (!host) return '';
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end < 0) return '';
+    host = host.slice(1, end);
+  } else {
+    host = host.replace(/:\d+$/, '');
+  }
+  host = host.replace(/\.$/, '');
+  if (!host || /\s/.test(host)) return '';
+  return host;
+}
+
+function isValidSlug(slug) {
+  return typeof slug === 'string' && SLUG_RE.test(slug) && !RESERVED_SLUGS.has(slug);
+}
+
+function isValidTimezone(value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function resolveConfig(options) {
+  const env = process.env;
+  const wa = options.whatsapp || {};
+  const tg = options.telegram || {};
+  const baseDomain = String(options.baseDomain ?? env.BASE_DOMAIN ?? 'localhost').trim().toLowerCase().replace(/\.$/, '');
+  return {
+    port: Number(options.port ?? env.PORT ?? 3000),
+    host: options.host ?? env.HOST ?? '127.0.0.1',
+    publicDir: options.publicDir ?? path.join(__dirname, '..', 'public'),
+    databaseUrl: options.databaseUrl ?? env.DATABASE_URL ?? '',
+    dbSchema: options.dbSchema ?? env.DB_SCHEMA ?? 'public',
+    baseDomain: baseDomain,
+    platformHost: String(options.platformHost ?? env.PLATFORM_HOST ?? '').trim().toLowerCase() || null,
+    platformAdminUsername: options.platformAdminUsername ?? env.PLATFORM_ADMIN_USERNAME ?? 'superadmin',
+    platformAdminPassword: options.platformAdminPassword ?? env.PLATFORM_ADMIN_PASSWORD ?? null,
+    encryptionKey: options.encryptionKey ?? env.APP_ENCRYPTION_KEY ?? '',
+    tz: options.tz ?? env.APP_TZ ?? 'America/Mexico_City',
+    country: options.country ?? env.APP_COUNTRY ?? 'MX',
+    sessionAdminHours: Number(options.sessionAdminHours ?? env.SESSION_ADMIN_HOURS ?? 8),
+    sessionEmployeeDays: Number(options.sessionEmployeeDays ?? env.SESSION_EMPLOYEE_DAYS ?? 30),
+    sessionPlatformHours: Number(options.sessionPlatformHours ?? env.SESSION_PLATFORM_HOURS ?? 8),
+    cookieSecure: options.cookieSecure ?? (env.COOKIE_SECURE === '1' ? true : env.COOKIE_SECURE === '0' ? false : 'auto'),
+    trustProxy: options.trustProxy ?? env.TRUST_PROXY === '1',
+    backdateDays: Number(options.backdateDays ?? env.ADMIN_BACKDATE_DAYS ?? 90),
+    authMaxFailures: Number(options.authMaxFailures ?? env.AUTH_MAX_FAILURES ?? 10),
+    authWindowMinutes: Number(options.authWindowMinutes ?? env.AUTH_WINDOW_MINUTES ?? 15),
+    now: typeof options.now === 'function' ? options.now : () => Date.now(),
+    enableTelegramPolling: options.enableTelegramPolling !== false,
+    whatsappSend: typeof wa.send === 'function' ? wa.send : null,
+    telegramSend: typeof tg.send === 'function' ? tg.send : null
+  };
+}
+
+async function ensurePlatformAdmin(db, config) {
+  const count = Number((await db.prepare('SELECT COUNT(*) AS n FROM platform_admins').get()).n);
+  if (count > 0) return { created: false };
+  if (!ADMIN_USERNAME_RE.test(config.platformAdminUsername)) {
+    throw new Error('PLATFORM_ADMIN_USERNAME debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
+  }
+  let password = config.platformAdminPassword;
+  let generated = false;
+  if (!password) {
+    password = generatePassword();
+    generated = true;
+  }
+  if (!validators.isValidPassword(password)) {
+    throw new Error('PLATFORM_ADMIN_PASSWORD debe tener al menos 10 caracteres');
+  }
+  await db.prepare(
+    'INSERT INTO platform_admins (username, password_hash, created_at) VALUES (?,?,?)'
+  ).run(config.platformAdminUsername, auth.hashSecret(password), Date.now());
+  return { created: true, username: config.platformAdminUsername, password, generated };
+}
+
+async function createApplication(options = {}) {
+  const config = resolveConfig(options);
+  if (!isValidTimezone(config.tz)) throw new Error('APP_TZ no es una zona horaria válida: ' + config.tz);
+  if (!Number.isFinite(config.port) || config.port < 0 || config.port > 65535) throw new Error('PORT inválido');
+  if (!config.databaseUrl) throw new Error('Falta DATABASE_URL para conectar con PostgreSQL');
+  if (!config.dbSchema) throw new Error('Falta DB_SCHEMA');
+  if (!/^[a-z0-9.-]+$/.test(config.baseDomain) || config.baseDomain.startsWith('.') || config.baseDomain.endsWith('.')) {
+    throw new Error('BASE_DOMAIN no es un dominio válido: ' + config.baseDomain);
+  }
+  if (!config.encryptionKey) {
+    console.warn('[channels] APP_ENCRYPTION_KEY no está definido; no se podrán guardar ni leer credenciales de canales.');
+  }
+
+  const db = createDatabase({ connectionString: config.databaseUrl, schema: config.dbSchema });
+  try {
+    await ensureSchema(db);
+    const bootstrap = await ensurePlatformAdmin(db, config);
+    const publicDir = path.resolve(config.publicDir);
+    const now = config.now;
+    const limiter = createLimiter({
+      windowMs: config.authWindowMinutes * 60000,
+      max: config.authMaxFailures
+    });
+    const companyCache = new Map();
+    const telegramPollers = new Map();
+    let platformTelegramPoller = null;
+    const platformHosts = new Set([config.baseDomain, 'www.' + config.baseDomain, 'admin.' + config.baseDomain]);
+    if (config.platformHost) platformHosts.add(config.platformHost);
+    if (config.baseDomain === 'localhost' || config.baseDomain === '127.0.0.1') {
+      platformHosts.add('localhost');
+      platformHosts.add('127.0.0.1');
+      platformHosts.add('::1');
+    }
+
+    function currentMs() {
+      return now();
+    }
+
+    function clientIp(req) {
+      let ip = req.socket.remoteAddress || '';
+      if (config.trustProxy) {
+        const forwarded = req.headers['x-forwarded-for'];
+        if (forwarded) ip = String(forwarded).split(',')[0].trim();
+      }
+      return ip.replace(/^::ffff:/, '');
+    }
+
+    function userAgent(req) {
+      return String(req.headers['user-agent'] || '').slice(0, 300);
+    }
+
+    function isSecureRequest(req) {
+      if (config.cookieSecure === true) return true;
+      if (config.cookieSecure === false) return false;
+      const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+      return !!req.socket.encrypted || proto === 'https';
+    }
+
+    function appendCookie(res, req, name, value, maxAgeMs) {
+      res.appendHeader('Set-Cookie', auth.serializeCookie(name, value, {
+        maxAge: Math.floor(maxAgeMs / 1000),
+        secure: isSecureRequest(req),
+        httpOnly: true,
+        sameSite: 'Lax'
+      }));
+    }
+
+    function clearCookie(res, req, name) {
+      res.appendHeader('Set-Cookie', auth.serializeCookie(name, '', {
+        maxAge: 0,
+        secure: isSecureRequest(req),
+        httpOnly: true,
+        sameSite: 'Lax'
+      }));
+    }
+
+    async function getAdmin(req) {
+      if (!req.company) return null;
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const token = cookies.rc_admin;
+      const session = await auth.findSession(db, token, req.company.id);
+      if (!session || session.user_type !== 'admin') return null;
+      const admin = await db.prepare('SELECT id, username FROM admins WHERE company_id = ? AND id = ?').get(req.company.id, session.user_id);
+      if (!admin) return null;
+      return { admin, session, token };
+    }
+
+    async function getEmployee(req) {
+      if (!req.company) return null;
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const token = cookies.rc_employee;
+      const session = await auth.findSession(db, token, req.company.id);
+      if (!session || session.user_type !== 'employee') return null;
+      const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ?').get(req.company.id, session.user_id);
+      if (!employee || !employee.active) return null;
+      return { employee, session, token };
+    }
+
+    async function requireAdmin(req) {
+      const context = await getAdmin(req);
+      if (!context) throw new HttpError(401, 'unauthorized', 'Sesión de administración no válida o expirada');
+      return context;
+    }
+
+    async function requireEmployee(req) {
+      const context = await getEmployee(req);
+      if (!context) throw new HttpError(401, 'unauthorized', 'Sesión no válida o expirada');
+      return context;
+    }
+
+    async function getPlatformAdmin(req) {
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const token = cookies.rc_platform;
+      const session = await auth.findPlatformSession(db, token);
+      if (!session) return null;
+      const admin = await db.prepare('SELECT id, username, active FROM platform_admins WHERE id = ?').get(session.user_id);
+      if (!admin || !admin.active) {
+        await auth.destroyPlatformSession(db, token);
+        return null;
+      }
+      return { admin, session, token };
+    }
+
+    async function requirePlatformAdmin(req) {
+      const context = await getPlatformAdmin(req);
+      if (!context) throw new HttpError(401, 'unauthorized', 'Sesión de plataforma no válida o expirada');
+      return context;
+    }
+
+    async function getCompanyBySlug(slug) {
+      const cached = companyCache.get(slug);
+      const nowMs = currentMs();
+      if (cached && cached.expiresAt > nowMs) return cached.company;
+      const company = await db.prepare('SELECT * FROM companies WHERE slug = ?').get(slug);
+      if (company) companyCache.set(slug, { company, expiresAt: nowMs + COMPANY_CACHE_TTL_MS });
+      else companyCache.delete(slug);
+      return company;
+    }
+
+    function invalidateCompanyCache() {
+      companyCache.clear();
+    }
+
+    async function resolveHost(rawHost) {
+      const host = normalizeHostHeader(rawHost);
+      if (!host) return { type: 'unknown', host };
+      if (platformHosts.has(host)) return { type: 'platform', host };
+      const suffix = '.' + config.baseDomain;
+      if (host.endsWith(suffix)) {
+        const slug = host.slice(0, -suffix.length);
+        if (!isValidSlug(slug)) return { type: 'unknown', host };
+        const company = await getCompanyBySlug(slug);
+        if (!company) return { type: 'unknown', host };
+        return { type: 'tenant', host, slug, company };
+      }
+      return { type: 'unknown', host };
+    }
+
+    function encryptionOptions() {
+      return { encryptionKey: config.encryptionKey };
+    }
+
+    async function tenantChannelStatuses(companyId) {
+      return channels.listChannelStatuses(db, companyId, encryptionOptions());
+    }
+
+    async function tenantChannelRuntime(companyId, channel) {
+      return channels.getChannelRuntime(db, companyId, channel, {
+        encryptionKey: config.encryptionKey,
+        send: channel === 'whatsapp' ? config.whatsappSend : config.telegramSend
+      });
+    }
+
+    async function platformChannelRuntime(channel) {
+      return channels.getPlatformChannelRuntime(db, channel, {
+        encryptionKey: config.encryptionKey,
+        send: channel === 'whatsapp' ? config.whatsappSend : config.telegramSend
+      });
+    }
+
+    async function platformChannelStatuses() {
+      const result = {};
+      for (const channel of channels.CHANNELS) {
+        result[channel] = await channels.getPlatformChannelStatus(db, channel, {
+          encryptionKey: config.encryptionKey
+        });
+      }
+      return result;
+    }
+
+    async function requireLocationEnabled(companyId) {
+      return (await domain.getSetting(db, companyId, 'require_location', '0')) === '1';
+    }
+
+    async function readRaw(req, limit = 1024 * 1024) {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > limit) {
+          req.destroy();
+          throw new HttpError(413, 'too_large', 'La solicitud es demasiado grande');
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    }
+
+    async function readJson(req, limit = 1024 * 1024) {
+      const raw = await readRaw(req, limit);
+      if (!raw.length) return {};
+      if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+        throw new HttpError(415, 'content_type', 'Se requiere Content-Type application/json');
+      }
+      try {
+        return JSON.parse(raw.toString('utf8'));
+      } catch (_) {
+        throw new HttpError(400, 'bad_json', 'El cuerpo JSON no es válido');
+      }
+    }
+
+    function sendJson(res, status, body, extraHeaders) {
+      if (res.writableEnded) return;
+      const payload = JSON.stringify(body);
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      if (extraHeaders) {
+        for (const [key, value] of Object.entries(extraHeaders)) res.setHeader(key, value);
+      }
+      res.end(payload);
+    }
+
+    function sendCompanyLogo(res, dataUrl) {
+      if (res.writableEnded) return null;
+      const logo = validators.normalizeLogoDataUrl(dataUrl);
+      if (!logo) throw new HttpError(404, 'not_found', 'Logo no encontrado');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', logo.mime);
+      res.setHeader('Content-Length', String(logo.bytes));
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.end(logo.buffer);
+      return null;
+    }
+
+    function textField(value, label, opts = {}) {
+      const { required = true, min = 1, max = 80 } = opts;
+      const text = typeof value === 'string' ? value.trim() : '';
+      if (required && text.length < min) throw new HttpError(400, 'invalid', label + ' es obligatorio');
+      if (text.length > max) throw new HttpError(400, 'invalid', label + ' es demasiado largo');
+      return text;
+    }
+
+    function optionalPhone(value, existingPhone, country) {
+      if (value === undefined) return existingPhone === undefined ? null : existingPhone;
+      if (value === null || value === '') return null;
+      const normalized = validators.normalizePhone(value, country || 'MX');
+      if (!normalized) throw new HttpError(400, 'invalid', 'El teléfono no es válido');
+      return normalized;
+    }
+
+    function parseId(value) {
+      const n = Number(value);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    }
+
+    function parseLocationInput(body) {
+      if (!body || typeof body !== 'object') return null;
+      const hasLat = body.lat !== undefined && body.lat !== null && body.lat !== '';
+      const hasLon = body.lon !== undefined && body.lon !== null && body.lon !== '';
+      if (!hasLat && !hasLon) return null;
+      if (!hasLat || !hasLon) throw new HttpError(400, 'invalid_location', 'La ubicación está incompleta');
+      const lat = Number(body.lat);
+      const lon = Number(body.lon);
+      if (!geo.isValidCoordinate(lat, lon)) {
+        throw new HttpError(400, 'invalid_location', 'La ubicación no es válida');
+      }
+      let accuracy = null;
+      if (body.accuracy !== undefined && body.accuracy !== null && body.accuracy !== '') {
+        accuracy = Number(body.accuracy);
+        if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100000) {
+          throw new HttpError(400, 'invalid_location', 'La precisión de la ubicación no es válida');
+        }
+      }
+      return { lat: lat, lon: lon, accuracy: accuracy };
+    }
+
+    function siteView(row) {
+      if (!row) return null;
+      return {
+        id: row.id,
+        name: row.name,
+        lat: row.lat,
+        lon: row.lon,
+        radiusM: row.radius_m,
+        active: !!row.active,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      };
+    }
+
+    async function adminEmployeeView(companyId, id) {
+      const row = await db.prepare(
+        'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked FROM employees e WHERE e.company_id = ? AND e.id = ?'
+      ).get(companyId, id);
+      return domain.adminEmployee(row);
+    }
+
+    function serializePunch(p) {
+      return {
+        id: p.id,
+        employeeId: p.employee_id,
+        kind: p.kind,
+        at: p.at,
+        source: p.source,
+        status: p.status,
+        note: p.note || null,
+        voidReason: p.void_reason || null,
+        createdAt: p.created_at,
+        voidedAt: p.voided_at || null
+      };
+    }
+
+    function sourceLabel(source) {
+      return { kiosk: 'Kiosco', web: 'Web', whatsapp: 'WhatsApp', telegram: 'Telegram', admin: 'Administración' }[source] || source;
+    }
+
+    function csvField(value) {
+      let text = value === null || value === undefined ? '' : String(value);
+      if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+      return /[;"\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    }
+
+    function safeEqual(a, b) {
+      const left = Buffer.from(String(a));
+      const right = Buffer.from(String(b));
+      return left.length === right.length && crypto.timingSafeEqual(left, right);
+    }
+
+    async function writePlatformAudit(entry) {
+      await db.prepare(
+        'INSERT INTO platform_audit (at, actor_id, actor_label, action, company_id, details, ip) VALUES (?,?,?,?,?,?,?)'
+      ).run(
+        entry.at || currentMs(),
+        entry.actorId === undefined ? null : entry.actorId,
+        entry.actorLabel || null,
+        entry.action,
+        entry.companyId === undefined ? null : entry.companyId,
+        entry.details === undefined || entry.details === null ? null : JSON.stringify(entry.details),
+        entry.ip || null
+      );
+    }
+
+    const COMPANY_SELECT = `
+      SELECT c.*,
+        (SELECT username FROM admins a WHERE a.company_id = c.id ORDER BY a.id ASC LIMIT 1) AS primary_admin_username,
+        (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id) AS employee_count,
+        (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id AND e.active = 1) AS active_employee_count,
+        (SELECT COUNT(*) FROM punches p WHERE p.company_id = c.id) AS punch_count
+      FROM companies c
+    `;
+
+    async function getPlatformCompanyRow(id) {
+      return db.prepare(COMPANY_SELECT + ' WHERE c.id = ?').get(id);
+    }
+
+    async function listPlatformCompanyRows() {
+      return db.prepare(COMPANY_SELECT + ' ORDER BY LOWER(c.name) ASC, c.id ASC').all();
+    }
+
+    function platformCompanyView(row, statuses) {
+      return {
+        id: row.id,
+        name: row.name,
+        shortName: row.short_name || '',
+        hasLogo: !!row.logo_data,
+        slug: row.slug,
+        active: !!row.active,
+        timezone: row.timezone,
+        country: row.country,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        adminUsername: row.primary_admin_username || null,
+        counts: {
+          employees: row.employee_count,
+          activeEmployees: row.active_employee_count,
+          punches: row.punch_count
+        },
+        channels: statuses
+      };
+    }
+
+    async function platformCompanyResponse(id) {
+      const row = await getPlatformCompanyRow(id);
+      if (!row) return null;
+      return platformCompanyView(row, await tenantChannelStatuses(id));
+    }
+
+    function stopTelegramPoller(companyId) {
+      const existing = telegramPollers.get(companyId);
+      if (!existing) return Promise.resolve();
+      telegramPollers.delete(companyId);
+      return existing.stop().catch(() => {});
+    }
+
+    async function startTelegramPoller(company, runtime) {
+      if (!config.enableTelegramPolling) return;
+      if (!company || !company.active) return;
+      if (!runtime || runtime.source !== 'company' || runtime.mode !== 'polling' || !runtime.token) return;
+      const poller = telegram.startPolling({
+        config: runtime,
+        db,
+        companyId: company.id,
+        tz: company.timezone,
+        country: company.country,
+        now: currentMs
+      });
+      if (poller) telegramPollers.set(company.id, poller);
+    }
+
+    async function restartTelegramPoller(companyId) {
+      await stopTelegramPoller(companyId);
+      if (!config.enableTelegramPolling) return;
+      const company = await db.prepare('SELECT * FROM companies WHERE id = ?').get(companyId);
+      if (!company || !company.active) return;
+      const runtime = await tenantChannelRuntime(company.id, 'telegram');
+      await startTelegramPoller(company, runtime);
+    }
+
+    function stopPlatformTelegramPoller() {
+      if (!platformTelegramPoller) return Promise.resolve();
+      const existing = platformTelegramPoller;
+      platformTelegramPoller = null;
+      return existing.stop().catch(() => {});
+    }
+
+    async function startPlatformTelegramPoller() {
+      if (!config.enableTelegramPolling) return;
+      const runtime = await channels.getPlatformChannelRuntime(db, 'telegram', {
+        encryptionKey: config.encryptionKey,
+        send: config.telegramSend
+      });
+      if (!runtime || !runtime.configured || runtime.mode !== 'polling' || !runtime.token) return;
+      const poller = telegram.startPolling({
+        config: runtime,
+        db,
+        now: currentMs,
+        handleUpdate: (update) => sharedChannels.handleSharedTelegramUpdate(db, update, { now: currentMs() })
+      });
+      if (poller) platformTelegramPoller = poller;
+    }
+
+    async function restartPlatformTelegramPoller() {
+      await stopPlatformTelegramPoller();
+      await startPlatformTelegramPoller();
+    }
+
+    async function startConfiguredTelegramPollers() {
+      if (!config.enableTelegramPolling) return;
+      const items = await channels.listTelegramPollers(db, {
+        encryptionKey: config.encryptionKey,
+        send: config.telegramSend
+      });
+      for (const item of items) {
+        if (!item.config || !item.config.token) continue;
+        const poller = telegram.startPolling({
+          config: item.config,
+          db,
+          companyId: item.companyId,
+          tz: item.timezone,
+          country: item.country,
+          now: currentMs
+        });
+        if (poller) telegramPollers.set(item.companyId, poller);
+      }
+      await startPlatformTelegramPoller();
+    }
+
+    async function stopAllTelegramPollers() {
+      const ids = Array.from(telegramPollers.keys());
+      await Promise.all([
+        ...ids.map((id) => stopTelegramPoller(id)),
+        stopPlatformTelegramPoller()
+      ]);
+    }
+
+    /* ---------- handlers: auth ---------- */
+
+    async function loginEmployee(req, res, body) {
+      const company = req.company;
+      const code = validators.normalizeCode(body.code);
+      const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+      if (!code || !validators.isValidPin(pin)) {
+        throw new HttpError(400, 'invalid', 'Código o PIN con formato inválido');
+      }
+      const ip = clientIp(req);
+      const key = 'employee|' + company.slug + '|' + ip + '|' + code;
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND code = ?').get(company.id, code);
+      let valid = false;
+      if (employee && employee.active) valid = auth.verifySecret(pin, employee.pin_hash);
+      else auth.verifyDummy(pin);
+      if (!valid) {
+        limiter.recordFailure(key);
+        await domain.writeAudit(db, {
+          companyId: company.id,
+          actorType: 'system',
+          action: 'auth.login.failed',
+          entity: 'employee',
+          entityId: employee ? employee.id : code,
+          details: { role: 'employee', code },
+          ip,
+          at: currentMs()
+        });
+        throw new HttpError(401, 'invalid_credentials', 'Código o PIN incorrectos');
+      }
+      limiter.clear(key);
+      const ttlMs = config.sessionEmployeeDays * 86400000;
+      const token = await auth.createSession(db, {
+        userType: 'employee',
+        userId: employee.id,
+        companyId: company.id,
+        ttlMs,
+        ip,
+        userAgent: userAgent(req)
+      });
+      appendCookie(res, req, 'rc_employee', token, ttlMs);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'employee',
+        actorId: employee.id,
+        actorLabel: employee.name,
+        action: 'auth.login',
+        entity: 'employee',
+        entityId: employee.id,
+        details: { role: 'employee', code: employee.code },
+        ip,
+        at: currentMs()
+      });
+      return { status: 200, body: { role: 'employee', employee: domain.publicEmployee(employee), tz: company.timezone, company: { id: company.id, slug: company.slug, name: company.name } } };
+    }
+
+    async function loginAdmin(req, res, body) {
+      const company = req.company;
+      const username = textField(body.username, 'El usuario', { max: 64 });
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!password) throw new HttpError(400, 'invalid', 'La contraseña es obligatoria');
+      const ip = clientIp(req);
+      const key = 'admin|' + company.slug + '|' + ip + '|' + username.toLowerCase();
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      const admin = await db.prepare('SELECT * FROM admins WHERE company_id = ? AND username = ?').get(company.id, username);
+      let valid = false;
+      if (admin) valid = auth.verifySecret(password, admin.password_hash);
+      else auth.verifyDummy(password);
+      if (!valid) {
+        limiter.recordFailure(key);
+        await domain.writeAudit(db, {
+          companyId: company.id,
+          actorType: 'system',
+          action: 'auth.login.failed',
+          entity: 'admin',
+          entityId: admin ? admin.id : username,
+          details: { role: 'admin', username },
+          ip,
+          at: currentMs()
+        });
+        throw new HttpError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
+      }
+      limiter.clear(key);
+      const ttlMs = config.sessionAdminHours * 3600000;
+      const token = await auth.createSession(db, {
+        userType: 'admin',
+        userId: admin.id,
+        companyId: company.id,
+        ttlMs,
+        ip,
+        userAgent: userAgent(req)
+      });
+      appendCookie(res, req, 'rc_admin', token, ttlMs);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'auth.login',
+        entity: 'admin',
+        entityId: admin.id,
+        details: { role: 'admin' },
+        ip,
+        at: currentMs()
+      });
+      return { status: 200, body: { role: 'admin', admin: { id: admin.id, username: admin.username }, tz: company.timezone, company: { id: company.id, slug: company.slug, name: company.name } } };
+    }
+
+    async function logout(req, res) {
+      const company = req.company;
+      const ip = clientIp(req);
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const adminCtx = await getAdmin(req);
+      const employeeCtx = await getEmployee(req);
+      if (adminCtx) {
+        await auth.destroySession(db, adminCtx.token);
+        await domain.writeAudit(db, {
+          companyId: company.id,
+          actorType: 'admin',
+          actorId: adminCtx.admin.id,
+          actorLabel: adminCtx.admin.username,
+          action: 'auth.logout',
+          entity: 'admin',
+          entityId: adminCtx.admin.id,
+          ip,
+          at: currentMs()
+        });
+      }
+      if (employeeCtx) {
+        await auth.destroySession(db, employeeCtx.token);
+        await domain.writeAudit(db, {
+          companyId: company.id,
+          actorType: 'employee',
+          actorId: employeeCtx.employee.id,
+          actorLabel: employeeCtx.employee.name,
+          action: 'auth.logout',
+          entity: 'employee',
+          entityId: employeeCtx.employee.id,
+          ip,
+          at: currentMs()
+        });
+      }
+      if (cookies.rc_admin) clearCookie(res, req, 'rc_admin');
+      if (cookies.rc_employee) clearCookie(res, req, 'rc_employee');
+      return { status: 200, body: { ok: true } };
+    }
+
+    /* ---------- handlers: employee ---------- */
+
+    async function employeeOverview(req) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const nowMs = currentMs();
+      const weekStart = time.weekStartKey(nowMs, company.timezone);
+      const overview = await domain.buildEmployeeOverview(db, {
+        companyId: company.id,
+        employee,
+        weekStart,
+        tz: company.timezone,
+        now: nowMs
+      });
+      return {
+        status: 200,
+        body: Object.assign({}, overview, { requireLocation: await requireLocationEnabled(company.id) })
+      };
+    }
+
+    async function employeeChannels(req) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const statuses = await tenantChannelStatuses(company.id);
+      const result = {};
+      for (const channel of channels.CHANNELS) {
+        const status = statuses[channel] || {};
+        let linked = false;
+        let active = false;
+        if (status.source === 'platform') {
+          const link = await channelLinking.listEmployeeLinks(db, {
+            companyId: company.id,
+            employeeId: employee.id,
+            channel: channel
+          });
+          linked = !!link;
+          active = !!(link && link.active);
+        } else if (channel === 'telegram') {
+          linked = !!(await db.prepare(
+            'SELECT chat_id FROM telegram_links WHERE company_id = ? AND employee_id = ?'
+          ).get(company.id, employee.id));
+          active = linked;
+        } else if (channel === 'whatsapp') {
+          linked = !!employee.phone;
+        }
+        result[channel] = {
+          source: status.source || 'company',
+          enabled: !!status.enabled,
+          configured: !!status.configured,
+          mode: status.mode,
+          linked: linked,
+          active: active,
+          handle: channel === 'telegram' ? (status.botUsername || '') : (status.publicPhone || '')
+        };
+      }
+      return { status: 200, body: { channels: result } };
+    }
+
+    async function employeeCreateChannelLink(req, params) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const channelName = params.channel;
+      if (channelName !== 'whatsapp' && channelName !== 'telegram') {
+        throw new HttpError(400, 'invalid', 'El canal debe ser whatsapp o telegram');
+      }
+      const status = await channels.getChannelStatus(db, company.id, channelName, {
+        encryptionKey: config.encryptionKey
+      });
+      if (status.source !== 'platform') {
+        throw new HttpError(400, 'not_shared', 'El canal de tu empresa no usa la cuenta compartida de Tlapo');
+      }
+      if (!status.enabled) {
+        throw new HttpError(409, 'channel_inactive', 'El canal está desactivado');
+      }
+      if (!status.configured) {
+        throw new HttpError(409, 'channel_not_configured', 'El canal compartido aún no está configurado');
+      }
+      const issued = await channelLinking.issueToken(db, {
+        channel: channelName,
+        companyId: company.id,
+        employeeId: employee.id,
+        now: currentMs()
+      });
+      const handle = channelName === 'telegram' ? (status.botUsername || '') : (status.publicPhone || '');
+      let deepLink = null;
+      if (channelName === 'telegram' && handle) {
+        deepLink = 'https://t.me/' + encodeURIComponent(handle) + '?start=' + encodeURIComponent(issued.token);
+      } else if (channelName === 'whatsapp' && handle) {
+        const phone = String(handle).replace(/\D/g, '');
+        if (phone) deepLink = 'https://wa.me/' + phone + '?text=' + encodeURIComponent('VINCULAR ' + issued.token);
+      }
+      return {
+        status: 200,
+        body: {
+          channel: channelName,
+          token: issued.token,
+          expiresAt: issued.expiresAt,
+          deepLink: deepLink,
+          handle: handle
+        }
+      };
+    }
+
+    async function employeePunch(req, body) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const nowMs = currentMs();
+      const location = parseLocationInput(body || {});
+      const noteValue = body && typeof body.note === 'string' ? body.note.trim() : '';
+      if (noteValue.length > 300) throw new HttpError(400, 'invalid', 'La nota es demasiado larga');
+      const note = noteValue ? noteValue : null;
+      if (await requireLocationEnabled(company.id) && !location) {
+        throw new HttpError(
+          422,
+          'location_required',
+          'Activa tu ubicación para marcar. La ubicación se registra solo al marcar.'
+        );
+      }
+      const classified = location ? await geo.classifyLocation(db, company.id, location.lat, location.lon) : null;
+      const result = await domain.registerPunch(db, {
+        companyId: company.id,
+        employeeId: employee.id,
+        kind: 'auto',
+        source: 'web',
+        note,
+        locationKind: classified ? classified.kind : 'unknown',
+        locationLabel: classified ? classified.label : null,
+        locationSiteId: classified ? classified.siteId : null,
+        lat: location ? location.lat : null,
+        lon: location ? location.lon : null,
+        accuracyM: location ? location.accuracy : null,
+        ip: clientIp(req),
+        device: userAgent(req),
+        now: nowMs
+      });
+      if (!result.ok) {
+        throw new HttpError(409, result.error || 'conflict', result.message || 'No se pudo registrar la marca');
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          punch: {
+            id: result.punch.id,
+            kind: result.punch.kind,
+            at: result.punch.at,
+            locationKind: result.punch.location_kind || 'unknown',
+            locationLabel: result.punch.location_label || null
+          },
+          nextKind: result.nextKind
+        }
+      };
+    }
+
+    async function employeeReport(req, url) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const nowMs = currentMs();
+      const weekParam = url.searchParams.get('week');
+      const weekStart = weekParam ? time.normalizeWeekStart(weekParam) : time.weekStartKey(nowMs, company.timezone);
+      if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
+      const report = await domain.buildWeekReport(db, {
+        companyId: company.id,
+        employeeId: employee.id,
+        weekStart,
+        tz: company.timezone,
+        now: nowMs
+      });
+      return { status: 200, body: report };
+    }
+
+    async function employeeAcceptReport(req, body) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const weekStart = time.normalizeWeekStart(String(body.week || ''));
+      if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
+      const result = await domain.acceptReport(db, {
+        companyId: company.id,
+        employeeId: employee.id,
+        weekStart,
+        hash: body.hash,
+        method: 'web',
+        ip: clientIp(req),
+        userAgent: userAgent(req),
+        tz: company.timezone,
+        now: currentMs()
+      });
+      if (!result.ok) {
+        if (result.error === 'stale') {
+          throw new HttpError(409, 'stale', result.message, { report: result.report });
+        }
+        const status = result.error === 'not_found' ? 404 : 400;
+        throw new HttpError(status, result.error || 'error', result.message || 'No se pudo aceptar el reporte');
+      }
+      return { status: 200, body: { ok: true, already: !!result.already, acceptance: result.acceptance } };
+    }
+
+    async function employeeChangePin(req, body) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const currentPin = typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
+      const newPin = typeof body.newPin === 'string' ? body.newPin.trim() : '';
+      if (!validators.isValidPin(currentPin) || !validators.isValidPin(newPin)) {
+        throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
+      }
+      if (!auth.verifySecret(currentPin, employee.pin_hash)) {
+        throw new HttpError(401, 'invalid_credentials', 'El PIN actual no es correcto');
+      }
+      await db.prepare('UPDATE employees SET pin_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(newPin), company.id, employee.id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'employee',
+        actorId: employee.id,
+        actorLabel: employee.name,
+        action: 'employee.pin_changed',
+        entity: 'employee',
+        entityId: employee.id,
+        details: { selfService: true },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    /* ---------- handlers: kiosk ---------- */
+
+    async function kioskBranding(req) {
+      const company = req.company;
+      return {
+        status: 200,
+        body: {
+          name: company.name,
+          shortName: company.short_name || company.name
+        }
+      };
+    }
+
+    async function kioskPunch(req, body) {
+      const company = req.company;
+      const code = validators.normalizeCode(body.code);
+      const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+      if (!code || !validators.isValidPin(pin)) {
+        throw new HttpError(400, 'invalid', 'Código o PIN con formato inválido');
+      }
+      const ip = clientIp(req);
+      const key = 'kiosk|' + company.slug + '|' + ip + '|' + code;
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND code = ?').get(company.id, code);
+      let valid = false;
+      if (employee && employee.active) valid = auth.verifySecret(pin, employee.pin_hash);
+      else auth.verifyDummy(pin);
+      if (!valid) {
+        limiter.recordFailure(key);
+        await domain.writeAudit(db, {
+          companyId: company.id,
+          actorType: 'system',
+          action: 'auth.kiosk_failed',
+          entity: 'employee',
+          entityId: employee ? employee.id : code,
+          details: { code },
+          ip,
+          at: currentMs()
+        });
+        throw new HttpError(401, 'invalid_credentials', 'Código o PIN incorrectos');
+      }
+      limiter.clear(key);
+      const nowMs = currentMs();
+      const result = await domain.registerPunch(db, {
+        companyId: company.id,
+        employeeId: employee.id,
+        kind: 'auto',
+        source: 'kiosk',
+        locationKind: 'kiosk',
+        locationLabel: 'Kiosco',
+        ip,
+        device: userAgent(req),
+        now: nowMs
+      });
+      if (!result.ok) {
+        throw new HttpError(409, result.error || 'conflict', result.message || 'No se pudo registrar la marca');
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          employee: domain.publicEmployee(employee),
+          punch: {
+            id: result.punch.id,
+            kind: result.punch.kind,
+            at: result.punch.at,
+            time: time.timeLabel(result.punch.at, company.timezone),
+            dateKey: time.dateKey(result.punch.at, company.timezone),
+            locationKind: result.punch.location_kind || 'unknown',
+            locationLabel: result.punch.location_label || null
+          },
+          nextKind: result.nextKind,
+          tz: company.timezone
+        }
+      };
+    }
+
+    /* ---------- handlers: admin ---------- */
+
+    async function adminWeek(req, url) {
+      const company = req.company;
+      await requireAdmin(req);
+      const nowMs = currentMs();
+      const weekParam = url.searchParams.get('week');
+      const weekStart = weekParam ? time.normalizeWeekStart(weekParam) : time.weekStartKey(nowMs, company.timezone);
+      if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
+      const data = await domain.buildAdminWeek(db, {
+        companyId: company.id,
+        weekStart,
+        tz: company.timezone,
+        now: nowMs
+      });
+      return {
+        status: 200,
+        body: Object.assign({}, data, {
+          currentWeekStart: time.weekStartKey(nowMs, company.timezone)
+        })
+      };
+    }
+
+    async function adminEmployees(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const rows = await db.prepare(
+        'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked FROM employees e WHERE e.company_id = ? ORDER BY e.active DESC, LOWER(e.name) ASC, e.id ASC'
+      ).all(company.id);
+      return { status: 200, body: { employees: rows.map(domain.adminEmployee) } };
+    }
+
+    async function adminSites(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const rows = await db.prepare(
+        'SELECT * FROM sites WHERE company_id = ? ORDER BY active DESC, LOWER(name) ASC, id ASC'
+      ).all(company.id);
+      return {
+        status: 200,
+        body: { sites: rows.map(siteView), requireLocation: await requireLocationEnabled(company.id) }
+      };
+    }
+
+    async function adminCompanyLogo(req, res) {
+      const company = req.company;
+      await requireAdmin(req);
+      return sendCompanyLogo(res, company.logo_data);
+    }
+
+    async function adminChannels(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      return { status: 200, body: { channels: await tenantChannelStatuses(company.id) } };
+    }
+
+    async function adminUpdateChannel(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const channel = body.channel === 'telegram' || body.channel === 'whatsapp' ? body.channel : null;
+      if (!channel) throw new HttpError(400, 'invalid', 'El canal debe ser whatsapp o telegram');
+      if (typeof body.enabled !== 'boolean') {
+        throw new HttpError(400, 'invalid', 'El estado del canal debe ser verdadero o falso');
+      }
+      await channels.setChannelEnabled(db, company.id, channel, body.enabled);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'channel.updated',
+        entity: 'settings',
+        details: { channel, enabled: body.enabled },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { channels: await tenantChannelStatuses(company.id) } };
+    }
+
+    async function adminCreateSite(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const name = textField(body.name, 'El nombre', { max: 80 });
+      const lat = Number(body.lat);
+      const lon = Number(body.lon);
+      const radiusM = Number(body.radiusM);
+      if (!geo.isValidCoordinate(lat, lon)) {
+        throw new HttpError(400, 'invalid_location', 'La latitud o la longitud no son válidas');
+      }
+      if (!Number.isFinite(radiusM) || radiusM < 1 || radiusM > 50000) {
+        throw new HttpError(400, 'invalid', 'El radio debe estar entre 1 y 50,000 metros');
+      }
+      const active = body.active === false ? 0 : 1;
+      const nowMs = currentMs();
+      const insert = await db.prepare(
+        'INSERT INTO sites (company_id, name, lat, lon, radius_m, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, name, lat, lon, radiusM, active, nowMs, nowMs);
+      const id = insert.lastInsertRowid;
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'site.created',
+        entity: 'site',
+        entityId: id,
+        details: { name, lat, lon, radiusM, active: !!active },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return {
+        status: 201,
+        body: { site: siteView(await db.prepare('SELECT * FROM sites WHERE company_id = ? AND id = ?').get(company.id, id)) }
+      };
+    }
+
+    async function adminUpdateSite(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de ubicación inválido');
+      const row = await db.prepare('SELECT * FROM sites WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Ubicación no encontrada');
+
+      const updates = [];
+      const paramsList = [];
+      const changes = {};
+
+      if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+        const name = textField(body.name, 'El nombre', { max: 80 });
+        updates.push('name = ?'); paramsList.push(name); changes.name = name;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'lat') || Object.prototype.hasOwnProperty.call(body, 'lon')) {
+        const lat = Number(body.lat !== undefined ? body.lat : row.lat);
+        const lon = Number(body.lon !== undefined ? body.lon : row.lon);
+        if (!geo.isValidCoordinate(lat, lon)) {
+          throw new HttpError(400, 'invalid_location', 'La latitud o la longitud no son válidas');
+        }
+        updates.push('lat = ?', 'lon = ?'); paramsList.push(lat, lon); changes.lat = lat; changes.lon = lon;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'radiusM')) {
+        const radiusM = Number(body.radiusM);
+        if (!Number.isFinite(radiusM) || radiusM < 1 || radiusM > 50000) {
+          throw new HttpError(400, 'invalid', 'El radio debe estar entre 1 y 50,000 metros');
+        }
+        updates.push('radius_m = ?'); paramsList.push(radiusM); changes.radiusM = radiusM;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+        if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        updates.push('active = ?'); paramsList.push(body.active ? 1 : 0); changes.active = body.active;
+      }
+      if (!updates.length) return { status: 200, body: { site: siteView(row) } };
+
+      updates.push('updated_at = ?');
+      paramsList.push(currentMs(), company.id, id);
+      await db.prepare('UPDATE sites SET ' + updates.join(', ') + ' WHERE company_id = ? AND id = ?').run(...paramsList);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'site.updated',
+        entity: 'site',
+        entityId: id,
+        details: changes,
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: { site: siteView(await db.prepare('SELECT * FROM sites WHERE company_id = ? AND id = ?').get(company.id, id)) }
+      };
+    }
+
+    async function adminUpdateSettings(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      if (typeof body.requireLocation !== 'boolean') {
+        throw new HttpError(400, 'invalid', 'requireLocation debe ser verdadero o falso');
+      }
+      await domain.setSetting(db, company.id, 'require_location', body.requireLocation ? '1' : '0');
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'settings.updated',
+        entity: 'settings',
+        details: { requireLocation: body.requireLocation },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { requireLocation: body.requireLocation } };
+    }
+
+    async function adminCreateEmployee(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const code = validators.normalizeCode(body.code);
+      if (!code) throw new HttpError(400, 'invalid', 'El código debe tener de 1 a 8 dígitos');
+      const name = textField(body.name, 'El nombre', { max: 80 });
+      const role = textField(body.role, 'El puesto', { required: false, max: 80 });
+      const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+      if (!validators.isValidPin(pin)) throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
+      const phone = optionalPhone(body.phone, null, company.country);
+
+      if (await db.prepare('SELECT id FROM employees WHERE company_id = ? AND code = ?').get(company.id, code)) {
+        throw new HttpError(409, 'duplicate_code', 'Ya existe un empleado con ese código');
+      }
+      if (phone && await db.prepare('SELECT id FROM employees WHERE company_id = ? AND phone = ?').get(company.id, phone)) {
+        throw new HttpError(409, 'duplicate_phone', 'Ese teléfono ya está registrado para otro empleado');
+      }
+
+      const nowMs = currentMs();
+      const insert = await db.prepare(
+        'INSERT INTO employees (company_id, code, name, role, phone, pin_hash, active, created_at) VALUES (?,?,?,?,?,?,1,?) RETURNING id'
+      ).run(company.id, code, name, role, phone, auth.hashSecret(pin), nowMs);
+      const id = insert.lastInsertRowid;
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'employee.created',
+        entity: 'employee',
+        entityId: id,
+        details: { code, name, role, hasPhone: !!phone },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 201, body: { employee: await adminEmployeeView(company.id, id) } };
+    }
+
+    async function adminUpdateEmployee(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empleado inválido');
+      const row = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+
+      const updates = [];
+      const paramsList = [];
+      const auditChanges = {};
+
+      if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+        const name = textField(body.name, 'El nombre', { max: 80 });
+        updates.push('name = ?'); paramsList.push(name); auditChanges.name = name;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'role')) {
+        const role = textField(body.role, 'El puesto', { required: false, max: 80 });
+        updates.push('role = ?'); paramsList.push(role); auditChanges.role = role;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'phone')) {
+        const phone = optionalPhone(body.phone, row.phone, company.country);
+        if (phone) {
+          const dup = await db.prepare('SELECT id FROM employees WHERE company_id = ? AND phone = ? AND id <> ?').get(company.id, phone, id);
+          if (dup) throw new HttpError(409, 'duplicate_phone', 'Ese teléfono ya está registrado para otro empleado');
+        }
+        updates.push('phone = ?'); paramsList.push(phone); auditChanges.phone = phone || '';
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'pin')) {
+        const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+        if (!validators.isValidPin(pin)) throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
+        updates.push('pin_hash = ?'); paramsList.push(auth.hashSecret(pin)); auditChanges.pinReset = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+        if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        updates.push('active = ?'); paramsList.push(body.active ? 1 : 0);
+        if (body.active && !row.active) {
+          updates.push('deactivated_at = ?'); paramsList.push(null);
+        } else if (!body.active && row.active) {
+          updates.push('deactivated_at = ?'); paramsList.push(currentMs());
+        }
+        auditChanges.active = body.active;
+      }
+
+      if (!updates.length) return { status: 200, body: { employee: await adminEmployeeView(company.id, id) } };
+
+      paramsList.push(company.id, id);
+      await db.prepare('UPDATE employees SET ' + updates.join(', ') + ' WHERE company_id = ? AND id = ?').run(...paramsList);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'employee.updated',
+        entity: 'employee',
+        entityId: id,
+        details: auditChanges,
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { employee: await adminEmployeeView(company.id, id) } };
+    }
+
+    async function adminCreateManualPunch(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const employeeId = parseId(body.employeeId);
+      if (!employeeId) throw new HttpError(400, 'invalid', 'Selecciona un empleado');
+      if (body.kind !== 'in' && body.kind !== 'out') throw new HttpError(400, 'invalid', 'Selecciona entrada o salida');
+      const at = time.dateTimeToMs(String(body.date || ''), String(body.time || ''), company.timezone);
+      if (at === null) throw new HttpError(400, 'invalid', 'La fecha o la hora no son válidas');
+      const reason = textField(body.reason, 'El motivo', { min: 3, max: 300 });
+      const result = await domain.insertManualPunch(db, {
+        companyId: company.id,
+        employeeId,
+        kind: body.kind,
+        at,
+        note: reason,
+        adminId: adminCtx.admin.id,
+        ip: clientIp(req),
+        now: currentMs(),
+        backdateDays: config.backdateDays
+      });
+      if (!result.ok) {
+        const status = result.error === 'not_found' ? 404 : (result.error === 'sequence' || result.error === 'duplicate_time') ? 409 : 400;
+        throw new HttpError(status, result.error || 'error', result.message || 'No se pudo agregar el registro');
+      }
+      return { status: 201, body: { ok: true, punch: serializePunch(result.punch) } };
+    }
+
+    async function adminVoidPunch(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de marca inválido');
+      const reason = textField(body.reason, 'El motivo', { min: 3, max: 300 });
+      const result = await domain.voidPunch(db, {
+        companyId: company.id,
+        punchId: id,
+        reason,
+        adminId: adminCtx.admin.id,
+        ip: clientIp(req),
+        now: currentMs()
+      });
+      if (!result.ok) {
+        const status = result.error === 'not_found' ? 404 : result.error === 'missing_reason' ? 400 : 409;
+        throw new HttpError(status, result.error || 'error', result.message || 'No se pudo anular la marca');
+      }
+      return { status: 200, body: { ok: true, punch: serializePunch(result.punch) } };
+    }
+
+    async function adminAudit(req, url) {
+      const company = req.company;
+      await requireAdmin(req);
+      let limit = Number(url.searchParams.get('limit') || 200);
+      if (!Number.isInteger(limit) || limit < 1) limit = 200;
+      limit = Math.min(limit, 500);
+      const rows = await db.prepare('SELECT * FROM audit_log WHERE company_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(company.id, limit);
+      return {
+        status: 200,
+        body: {
+          entries: rows.map((row) => {
+            let details = null;
+            if (row.details) {
+              try { details = JSON.parse(row.details); } catch (_) { details = row.details; }
+            }
+            return {
+              id: row.id,
+              at: row.at,
+              actorType: row.actor_type,
+              actorId: row.actor_id,
+              actorLabel: row.actor_label,
+              action: row.action,
+              entity: row.entity,
+              entityId: row.entity_id,
+              details,
+              ip: row.ip
+            };
+          })
+        }
+      };
+    }
+
+    async function adminChangePassword(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const existing = await db.prepare('SELECT password_hash FROM admins WHERE company_id = ? AND id = ?').get(company.id, adminCtx.admin.id);
+      if (!existing || !auth.verifySecret(currentPassword, existing.password_hash)) {
+        throw new HttpError(401, 'invalid_credentials', 'La contraseña actual no es correcta');
+      }
+      if (!validators.isValidPassword(newPassword)) {
+        throw new HttpError(400, 'invalid', 'La nueva contraseña debe tener al menos 10 caracteres');
+      }
+      if (newPassword === currentPassword) {
+        throw new HttpError(400, 'invalid', 'La nueva contraseña debe ser diferente');
+      }
+      await db.prepare('UPDATE admins SET password_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(newPassword), company.id, adminCtx.admin.id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'admin.password_changed',
+        entity: 'admin',
+        entityId: adminCtx.admin.id,
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function adminExport(req, res, url) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const nowMs = currentMs();
+      const weekParam = url.searchParams.get('week');
+      const weekStart = weekParam ? time.normalizeWeekStart(weekParam) : time.weekStartKey(nowMs, company.timezone);
+      if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
+      const type = url.searchParams.get('type') === 'summary' ? 'summary' : 'punches';
+      let employeeFilter = null;
+      const empParam = url.searchParams.get('employeeId');
+      if (empParam) {
+        employeeFilter = parseId(empParam);
+        if (!employeeFilter) throw new HttpError(400, 'invalid', 'Id de empleado inválido');
+      }
+      const data = await domain.buildAdminWeek(db, {
+        companyId: company.id,
+        weekStart,
+        tz: company.timezone,
+        now: nowMs
+      });
+      const lines = [];
+      let filename;
+
+      const externalByEmployee = new Map();
+      const unknownByEmployee = new Map();
+      for (const p of data.punches) {
+        if (p.status !== 'active') continue;
+        if (p.locationKind === 'external') {
+          externalByEmployee.set(p.employeeId, (externalByEmployee.get(p.employeeId) || 0) + 1);
+        }
+        if (p.locationKind === 'unknown') {
+          unknownByEmployee.set(p.employeeId, (unknownByEmployee.get(p.employeeId) || 0) + 1);
+        }
+      }
+
+      if (type === 'summary') {
+        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte'].join(';'));
+        const reports = data.employees.filter((r) => r.pairs.length > 0 && (!employeeFilter || r.employee.id === employeeFilter));
+        for (const report of reports) {
+          const acc = report.acceptance;
+          lines.push([
+            report.weekStart,
+            report.weekEnd,
+            report.employee.code,
+            report.employee.name,
+            (report.totalMs / 3600000).toFixed(2),
+            String(report.workedDays),
+            String(externalByEmployee.get(report.employee.id) || 0),
+            String(unknownByEmployee.get(report.employee.id) || 0),
+            report.open ? time.isoLocal(report.open.at, company.timezone) : '',
+            !acc ? 'Pendiente' : acc.matches ? 'Aceptado' : 'No vigente',
+            acc ? time.isoLocal(acc.acceptedAt, company.timezone) : '',
+            report.hash
+          ].map(csvField).join(';'));
+        }
+        filename = 'tlapo_resumen_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
+      } else {
+        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID'].join(';'));
+        const punches = data.punches.filter((p) => !employeeFilter || p.employeeId === employeeFilter);
+        for (const p of punches) {
+          lines.push([
+            p.dateKey,
+            p.time,
+            p.employeeCode,
+            p.employeeName,
+            p.kind === 'in' ? 'Entrada' : 'Salida',
+            p.status === 'voided' ? 'Anulada' : 'Activa',
+            sourceLabel(p.source),
+            geo.locationFullLabel(p.locationKind, p.locationLabel),
+            p.lat === null || p.lat === undefined ? '' : p.lat,
+            p.lon === null || p.lon === undefined ? '' : p.lon,
+            p.accuracyM === null || p.accuracyM === undefined ? '' : p.accuracyM,
+            time.isoLocal(p.createdAt, company.timezone),
+            p.note || p.voidReason || '',
+            String(p.id)
+          ].map(csvField).join(';'));
+        }
+        filename = 'tlapo_marcas_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
+      }
+
+      const csv = '\uFEFF' + lines.join('\r\n');
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'export.csv',
+        entity: 'export',
+        entityId: type + ':' + weekStart,
+        details: { type, weekStart, employeeFilter },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(csv);
+      return null;
+    }
+
+    /* ---------- handlers: channels ---------- */
+
+    async function whatsappVerify(req, res, url) {
+      const company = req.company;
+      const runtime = await tenantChannelRuntime(company.id, 'whatsapp');
+      if (runtime.source === 'platform') {
+        throw new HttpError(503, 'not_configured', 'WhatsApp usa la cuenta compartida de Tlapo; configura el webhook en la plataforma');
+      }
+      if (!runtime.verifyToken) throw new HttpError(503, 'not_configured', 'WhatsApp no está configurado');
+      const mode = url.searchParams.get('hub.mode');
+      const token = url.searchParams.get('hub.verify_token');
+      const challenge = url.searchParams.get('hub.challenge');
+      if (mode !== 'subscribe' || !token || !safeEqual(token, runtime.verifyToken)) {
+        throw new HttpError(403, 'forbidden', 'Verificación de WhatsApp rechazada');
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(String(challenge || ''));
+      return null;
+    }
+
+    async function whatsappWebhook(req, res) {
+      const company = req.company;
+      const runtime = await tenantChannelRuntime(company.id, 'whatsapp');
+      if (runtime.source === 'platform') {
+        throw new HttpError(503, 'not_configured', 'WhatsApp usa la cuenta compartida de Tlapo; configura el webhook en la plataforma');
+      }
+      if (!runtime.appSecret) {
+        throw new HttpError(503, 'not_configured', 'Falta configurar el App Secret de WhatsApp');
+      }
+      const raw = await readRaw(req, 1024 * 1024);
+      const signature = req.headers['x-hub-signature-256'];
+      if (!whatsapp.verifySignature(raw, signature, runtime.appSecret)) {
+        throw new HttpError(403, 'invalid_signature', 'Firma de webhook inválida');
+      }
+      let payload;
+      try {
+        payload = JSON.parse(raw.toString('utf8'));
+      } catch (_) {
+        throw new HttpError(400, 'bad_json', 'El cuerpo del webhook no es JSON válido');
+      }
+      if (!runtime.enabled) {
+        const incoming = whatsapp.extractMessages(payload);
+        for (const item of incoming) {
+          try {
+            await whatsapp.sendWhatsappMessage(
+              runtime,
+              item.from,
+              'El canal de WhatsApp está desactivado. Usa la app de Tlapo, el kiosco o el otro canal de mensajería si está activo.'
+            );
+          } catch (error) {
+            console.error('[whatsapp] fallo enviando aviso de canal inactivo:', error.message);
+          }
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify({ ok: true }));
+        return null;
+      }
+      const replies = await whatsapp.processWhatsappPayload(db, payload, {
+        companyId: company.id,
+        tz: company.timezone,
+        country: company.country,
+        now: currentMs()
+      });
+      for (const item of replies) {
+        try {
+          await whatsapp.sendWhatsappMessage(runtime, item.to, item.reply);
+        } catch (error) {
+          console.error('[whatsapp] fallo enviando respuesta:', error.message);
+        }
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: true }));
+      return null;
+    }
+
+    async function telegramWebhook(req, res) {
+      const company = req.company;
+      const runtime = await tenantChannelRuntime(company.id, 'telegram');
+      if (runtime.source === 'platform') {
+        throw new HttpError(503, 'not_configured', 'Telegram usa el bot compartido de Tlapo; configura el webhook en la plataforma');
+      }
+      if (!runtime.token) throw new HttpError(503, 'not_configured', 'Telegram no está configurado');
+      if (runtime.mode !== 'webhook') {
+        throw new HttpError(503, 'not_configured', 'Telegram está configurado en modo polling');
+      }
+      if (!runtime.webhookSecret) {
+        throw new HttpError(503, 'not_configured', 'Falta configurar el secreto del webhook de Telegram');
+      }
+      const secret = req.headers['x-telegram-bot-api-secret-token'];
+      if (!secret || !safeEqual(String(secret), runtime.webhookSecret)) {
+        throw new HttpError(403, 'forbidden', 'Secreto de webhook de Telegram inválido');
+      }
+      const raw = await readRaw(req, 1024 * 1024);
+      let update;
+      try {
+        update = JSON.parse(raw.toString('utf8'));
+      } catch (_) {
+        throw new HttpError(400, 'bad_json', 'El cuerpo del webhook no es JSON válido');
+      }
+      const outcome = await telegram.processTelegramUpdate(db, update, {
+        companyId: company.id,
+        tz: company.timezone,
+        country: company.country,
+        now: currentMs()
+      });
+      if (outcome.replies && outcome.replies.length) {
+        await telegram.sendTelegramReplies(runtime, outcome.replies);
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: true }));
+      return null;
+    }
+
+    async function platformWhatsappVerify(req, res, url) {
+      const runtime = await platformChannelRuntime('whatsapp');
+      if (runtime.source !== 'platform' || !runtime.verifyToken) {
+        throw new HttpError(503, 'not_configured', 'WhatsApp compartido no está configurado');
+      }
+      const mode = url.searchParams.get('hub.mode');
+      const token = url.searchParams.get('hub.verify_token');
+      const challenge = url.searchParams.get('hub.challenge');
+      if (mode !== 'subscribe' || !token || !safeEqual(token, runtime.verifyToken)) {
+        throw new HttpError(403, 'forbidden', 'Verificación de WhatsApp rechazada');
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(String(challenge || ''));
+      return null;
+    }
+
+    async function platformWhatsappWebhook(req, res) {
+      const runtime = await platformChannelRuntime('whatsapp');
+      if (!runtime.appSecret) {
+        throw new HttpError(503, 'not_configured', 'Falta configurar el App Secret de WhatsApp compartido');
+      }
+      const raw = await readRaw(req, 1024 * 1024);
+      const signature = req.headers['x-hub-signature-256'];
+      if (!whatsapp.verifySignature(raw, signature, runtime.appSecret)) {
+        throw new HttpError(403, 'invalid_signature', 'Firma de webhook inválida');
+      }
+      let payload;
+      try {
+        payload = JSON.parse(raw.toString('utf8'));
+      } catch (_) {
+        throw new HttpError(400, 'bad_json', 'El cuerpo del webhook no es JSON válido');
+      }
+      const replies = await sharedChannels.processSharedWhatsappPayload(db, payload, {
+        now: currentMs()
+      });
+      for (const item of replies) {
+        try {
+          await whatsapp.sendWhatsappMessage(runtime, item.to, item.reply);
+        } catch (error) {
+          console.error('[whatsapp] fallo enviando respuesta compartida:', error.message);
+        }
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: true }));
+      return null;
+    }
+
+    async function platformTelegramWebhook(req, res) {
+      const runtime = await platformChannelRuntime('telegram');
+      if (!runtime.token) throw new HttpError(503, 'not_configured', 'Telegram compartido no está configurado');
+      if (runtime.mode !== 'webhook') {
+        throw new HttpError(503, 'not_configured', 'Telegram compartido está configurado en modo polling');
+      }
+      if (!runtime.webhookSecret) {
+        throw new HttpError(503, 'not_configured', 'Falta configurar el secreto del webhook de Telegram compartido');
+      }
+      const secret = req.headers['x-telegram-bot-api-secret-token'];
+      if (!secret || !safeEqual(String(secret), runtime.webhookSecret)) {
+        throw new HttpError(403, 'forbidden', 'Secreto de webhook de Telegram inválido');
+      }
+      const raw = await readRaw(req, 1024 * 1024);
+      let update;
+      try {
+        update = JSON.parse(raw.toString('utf8'));
+      } catch (_) {
+        throw new HttpError(400, 'bad_json', 'El cuerpo del webhook no es JSON válido');
+      }
+      const outcome = await sharedChannels.handleSharedTelegramUpdate(db, update, {
+        now: currentMs()
+      });
+      if (outcome.replies && outcome.replies.length) {
+        await telegram.sendTelegramReplies(runtime, outcome.replies);
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: true }));
+      return null;
+    }
+
+    /* ---------- handlers: platform ---------- */
+
+    async function platformLogin(req, res, body) {
+      const username = textField(body.username, 'El usuario', { max: 64 });
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!password) throw new HttpError(400, 'invalid', 'La contraseña es obligatoria');
+      const ip = clientIp(req);
+      const key = 'platform|' + ip + '|' + username.toLowerCase();
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      const admin = await db.prepare('SELECT * FROM platform_admins WHERE username = ?').get(username);
+      let valid = false;
+      if (admin) valid = auth.verifySecret(password, admin.password_hash);
+      else auth.verifyDummy(password);
+      if (!valid || (admin && !admin.active)) {
+        limiter.recordFailure(key);
+        await writePlatformAudit({
+          actorLabel: username,
+          action: 'platform.login.failed',
+          details: { username, inactive: !!(admin && !admin.active) },
+          ip,
+          at: currentMs()
+        });
+        throw new HttpError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
+      }
+      limiter.clear(key);
+      const ttlMs = config.sessionPlatformHours * 3600000;
+      const token = await auth.createPlatformSession(db, {
+        userId: admin.id,
+        ttlMs,
+        ip,
+        userAgent: userAgent(req)
+      });
+      appendCookie(res, req, 'rc_platform', token, ttlMs);
+      await writePlatformAudit({
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'platform.login',
+        ip,
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          role: 'platform',
+          admin: { id: admin.id, username: admin.username },
+          baseDomain: config.baseDomain,
+          now: currentMs()
+        }
+      };
+    }
+
+    async function platformLogout(req, res) {
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const context = await getPlatformAdmin(req);
+      if (context) {
+        await auth.destroyPlatformSession(db, context.token);
+        await writePlatformAudit({
+          actorId: context.admin.id,
+          actorLabel: context.admin.username,
+          action: 'platform.logout',
+          ip: clientIp(req),
+          at: currentMs()
+        });
+      }
+      if (cookies.rc_platform) clearCookie(res, req, 'rc_platform');
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function platformMe(req) {
+      const context = await requirePlatformAdmin(req);
+      return {
+        status: 200,
+        body: {
+          admin: { id: context.admin.id, username: context.admin.username },
+          baseDomain: config.baseDomain,
+          platformHost: config.platformHost || config.baseDomain,
+          defaultTimezone: config.tz,
+          defaultCountry: config.country,
+          now: currentMs()
+        }
+      };
+    }
+
+    function platformAdminView(row) {
+      return {
+        id: row.id,
+        username: row.username,
+        active: !!row.active,
+        createdAt: row.created_at
+      };
+    }
+
+    async function platformListAdmins(req) {
+      await requirePlatformAdmin(req);
+      const rows = await db.prepare(
+        'SELECT id, username, active, created_at FROM platform_admins ORDER BY id ASC'
+      ).all();
+      return {
+        status: 200,
+        body: {
+          admins: rows.map(platformAdminView)
+        }
+      };
+    }
+
+    async function platformCreateAdmin(req, body) {
+      const context = await requirePlatformAdmin(req);
+      const username = textField(body.username, 'El usuario', { max: 32 });
+      if (!ADMIN_USERNAME_RE.test(username)) {
+        throw new HttpError(400, 'invalid', 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
+      }
+      let password = typeof body.password === 'string' ? body.password : '';
+      const generated = !password;
+      if (!password) password = generatePassword();
+      if (!validators.isValidPassword(password)) {
+        throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+      }
+      const nowMs = currentMs();
+      let created;
+      try {
+        const inserted = await db.prepare(
+          'INSERT INTO platform_admins (username, password_hash, created_at) VALUES (?,?,?) RETURNING id'
+        ).run(username, auth.hashSecret(password), nowMs);
+        created = { id: inserted.lastInsertRowid, username, active: true, createdAt: nowMs };
+      } catch (error) {
+        if (error && error.code === '23505') {
+          throw new HttpError(409, 'duplicate', 'Ya existe un superadministrador con ese usuario');
+        }
+        throw error;
+      }
+      await writePlatformAudit({
+        actorId: context.admin.id,
+        actorLabel: context.admin.username,
+        action: 'platform_admin.created',
+        details: { username },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return {
+        status: 201,
+        body: {
+          admin: created,
+          generatedPassword: generated ? password : null
+        }
+      };
+    }
+
+    async function platformUpdateAdmin(req, params, body) {
+      const platformCtx = await requirePlatformAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de superadministrador inválido');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new HttpError(400, 'invalid', 'El cuerpo debe ser un objeto');
+      }
+
+      const hasUsername = Object.prototype.hasOwnProperty.call(body, 'username');
+      const hasPassword = Object.prototype.hasOwnProperty.call(body, 'password');
+      const hasActive = Object.prototype.hasOwnProperty.call(body, 'active');
+      if (!hasUsername && !hasPassword && !hasActive) {
+        throw new HttpError(400, 'invalid', 'Indica qué deseas cambiar');
+      }
+
+      let username = null;
+      if (hasUsername) {
+        username = textField(body.username, 'El usuario', { max: 32 });
+        if (!ADMIN_USERNAME_RE.test(username)) {
+          throw new HttpError(400, 'invalid', 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
+        }
+      }
+
+      let password = null;
+      let generated = false;
+      if (hasPassword) {
+        if (typeof body.password !== 'string') {
+          throw new HttpError(400, 'invalid', 'La contraseña debe ser texto');
+        }
+        password = body.password;
+        if (!password) {
+          password = generatePassword();
+          generated = true;
+        }
+        if (!validators.isValidPassword(password)) {
+          throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+        }
+      }
+
+      if (hasActive && typeof body.active !== 'boolean') {
+        throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+      }
+
+      const result = await db.tx(async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_platform_admins'))");
+        const target = await tx.prepare(
+          'SELECT id, username, active, created_at FROM platform_admins WHERE id = ?'
+        ).get(id);
+        if (!target) throw new HttpError(404, 'not_found', 'Superadministrador no encontrado');
+
+        const updates = [];
+        const values = [];
+        const events = [];
+        const nextActive = hasActive ? (body.active ? 1 : 0) : target.active;
+
+        if (hasUsername && username !== target.username) {
+          updates.push('username = ?');
+          values.push(username);
+          events.push({
+            action: 'platform_admin.updated',
+            details: { targetId: target.id, previousUsername: target.username, username }
+          });
+        }
+        if (hasPassword) {
+          updates.push('password_hash = ?');
+          values.push(auth.hashSecret(password));
+          events.push({
+            action: 'platform_admin.password_changed',
+            details: { targetId: target.id, username: target.username, generated }
+          });
+        }
+        if (hasActive && nextActive !== target.active) {
+          if (!nextActive) {
+            if (target.id === platformCtx.admin.id) {
+              throw new HttpError(409, 'cannot_deactivate_self', 'No puedes desactivar tu propia cuenta');
+            }
+            const activeCount = Number(
+              (await tx.prepare('SELECT COUNT(*) AS n FROM platform_admins WHERE active = 1').get()).n
+            );
+            if (activeCount <= 1) {
+              throw new HttpError(409, 'last_admin', 'Debe quedar al menos un superadministrador activo');
+            }
+          }
+          updates.push('active = ?');
+          values.push(nextActive);
+          events.push({
+            action: nextActive ? 'platform_admin.reactivated' : 'platform_admin.deactivated',
+            details: { targetId: target.id, username: target.username }
+          });
+        }
+
+        if (!updates.length) {
+          return {
+            admin: platformAdminView(target),
+            generatedPassword: null,
+            events: []
+          };
+        }
+
+        try {
+          await tx.prepare(
+            'UPDATE platform_admins SET ' + updates.join(', ') + ' WHERE id = ?'
+          ).run(...values, id);
+        } catch (error) {
+          if (error && error.code === '23505') {
+            throw new HttpError(409, 'duplicate', 'Ya existe un superadministrador con ese usuario');
+          }
+          throw error;
+        }
+
+        if (nextActive === 0) {
+          await auth.destroyPlatformSessionsForUser(tx, id);
+        } else if (hasPassword) {
+          const keepTokenHash = target.id === platformCtx.admin.id ? platformCtx.session.token_hash : null;
+          await auth.destroyPlatformSessionsForUser(tx, id, keepTokenHash);
+        }
+
+        const updated = await tx.prepare(
+          'SELECT id, username, active, created_at FROM platform_admins WHERE id = ?'
+        ).get(id);
+        return {
+          admin: platformAdminView(updated),
+          generatedPassword: generated ? password : null,
+          events
+        };
+      });
+
+      for (const event of result.events) {
+        await writePlatformAudit({
+          actorId: platformCtx.admin.id,
+          actorLabel: platformCtx.admin.username,
+          action: event.action,
+          details: event.details,
+          ip: clientIp(req),
+          at: currentMs()
+        });
+      }
+
+      return {
+        status: 200,
+        body: {
+          admin: result.admin,
+          generatedPassword: result.generatedPassword || null
+        }
+      };
+    }
+
+    async function platformListCompanies(req) {
+      await requirePlatformAdmin(req);
+      const rows = await listPlatformCompanyRows();
+      const companies = [];
+      for (const row of rows) {
+        companies.push(platformCompanyView(row, await tenantChannelStatuses(row.id)));
+      }
+      return { status: 200, body: { companies } };
+    }
+
+    async function platformCreateCompany(req, body) {
+      const platformCtx = await requirePlatformAdmin(req);
+      const name = textField(body.name, 'El nombre de la empresa', { max: 100 });
+      const slug = textField(body.slug, 'El identificador', { max: 30 }).toLowerCase();
+      if (!SLUG_RE.test(slug)) {
+        throw new HttpError(400, 'invalid_slug', 'El identificador debe usar letras minúsculas, números y guiones, sin empezar ni terminar con guion');
+      }
+      if (RESERVED_SLUGS.has(slug)) {
+        throw new HttpError(400, 'reserved_slug', 'Ese identificador está reservado');
+      }
+      const timezone = body.timezone === undefined || body.timezone === null || body.timezone === ''
+        ? config.tz
+        : textField(body.timezone, 'La zona horaria', { max: 64 });
+      if (!isValidTimezone(timezone)) throw new HttpError(400, 'invalid_timezone', 'La zona horaria no es válida');
+      const countryRaw = body.country === undefined || body.country === null || body.country === ''
+        ? config.country
+        : String(body.country).trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(countryRaw)) throw new HttpError(400, 'invalid_country', 'El país debe ser un código de dos letras');
+      const adminUsername = body.adminUsername === undefined
+        ? 'admin'
+        : textField(body.adminUsername, 'El usuario administrador', { max: 32 });
+      if (!ADMIN_USERNAME_RE.test(adminUsername)) {
+        throw new HttpError(400, 'invalid', 'El usuario administrador debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
+      }
+      let adminPassword = typeof body.adminPassword === 'string' ? body.adminPassword : '';
+      const generated = !adminPassword;
+      if (!adminPassword) adminPassword = generatePassword();
+      if (!validators.isValidPassword(adminPassword)) {
+        throw new HttpError(400, 'invalid', 'La contraseña del administrador debe tener al menos 10 caracteres');
+      }
+      if (await db.prepare('SELECT id FROM companies WHERE slug = ?').get(slug)) {
+        throw new HttpError(409, 'duplicate_slug', 'Ya existe una empresa con ese identificador');
+      }
+      const nowMs = currentMs();
+      let created;
+      try {
+        created = await db.tx(async (tx) => {
+          const inserted = await tx.prepare(
+            'INSERT INTO companies (slug, name, active, timezone, country, created_at, updated_at) VALUES (?,?,1,?,?,?,?) RETURNING id'
+          ).run(slug, name, timezone, countryRaw, nowMs, nowMs);
+          const companyId = inserted.lastInsertRowid;
+          await channels.ensureCompanyChannels(tx, companyId);
+          await tx.prepare("INSERT INTO settings (company_id, key, value) VALUES (?, 'require_location', '0')").run(companyId);
+          const adminInserted = await tx.prepare(
+            'INSERT INTO admins (company_id, username, password_hash, created_at) VALUES (?,?,?,?) RETURNING id'
+          ).run(companyId, adminUsername, auth.hashSecret(adminPassword), nowMs);
+          return { companyId, adminId: adminInserted.lastInsertRowid };
+        });
+      } catch (error) {
+        if (error && error.code === '23505') {
+          throw new HttpError(409, 'duplicate', 'Ya existe un registro con esos datos');
+        }
+        throw error;
+      }
+      invalidateCompanyCache();
+      await writePlatformAudit({
+        actorId: platformCtx.admin.id,
+        actorLabel: platformCtx.admin.username,
+        action: 'company.created',
+        companyId: created.companyId,
+        details: { slug, name, timezone, country: countryRaw, adminUsername },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return {
+        status: 201,
+        body: {
+          company: await platformCompanyResponse(created.companyId),
+          admin: { username: adminUsername },
+          generatedPassword: generated ? adminPassword : null
+        }
+      };
+    }
+
+    async function platformUpdateCompany(req, params, body) {
+      const platformCtx = await requirePlatformAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      const row = await db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
+      if (!row) throw new HttpError(404, 'not_found', 'Empresa no encontrada');
+
+      const updates = [];
+      const values = [];
+      const changes = {};
+      let needsPollerRestart = false;
+
+      if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+        const name = textField(body.name, 'El nombre de la empresa', { max: 100 });
+        updates.push('name = ?'); values.push(name); changes.name = name;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+        if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        updates.push('active = ?'); values.push(body.active ? 1 : 0); changes.active = body.active;
+        needsPollerRestart = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'timezone')) {
+        const timezone = textField(body.timezone, 'La zona horaria', { max: 64 });
+        if (!isValidTimezone(timezone)) throw new HttpError(400, 'invalid_timezone', 'La zona horaria no es válida');
+        updates.push('timezone = ?'); values.push(timezone); changes.timezone = timezone;
+        needsPollerRestart = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'country')) {
+        const country = String(body.country || '').trim().toUpperCase();
+        if (!/^[A-Z]{2}$/.test(country)) throw new HttpError(400, 'invalid_country', 'El país debe ser un código de dos letras');
+        updates.push('country = ?'); values.push(country); changes.country = country;
+        needsPollerRestart = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'shortName')) {
+        const rawShortName = body.shortName === null || body.shortName === undefined ? '' : body.shortName;
+        if (typeof rawShortName !== 'string') throw new HttpError(400, 'invalid', 'El nombre corto debe ser texto');
+        const shortName = rawShortName.replace(/\s+/g, ' ').trim();
+        if (shortName.length > 32) {
+          throw new HttpError(400, 'invalid', 'El nombre corto debe tener como máximo 32 caracteres');
+        }
+        updates.push('short_name = ?');
+        values.push(shortName || null);
+        changes.shortName = shortName || null;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'logo')) {
+        let logo = null;
+        if (body.logo !== null && body.logo !== '') {
+          if (typeof body.logo !== 'string') throw new HttpError(400, 'invalid_logo', 'El logo no es válido');
+          const parsedLogo = validators.normalizeLogoDataUrl(body.logo);
+          if (!parsedLogo) {
+            throw new HttpError(400, 'invalid_logo', 'El logo debe ser PNG, JPG o WebP de máximo 512 KB');
+          }
+          logo = parsedLogo.dataUrl;
+        }
+        updates.push('logo_data = ?');
+        values.push(logo);
+        changes.logo = logo ? 'updated' : 'removed';
+      }
+      if (!updates.length) return { status: 200, body: { company: await platformCompanyResponse(id) } };
+      updates.push('updated_at = ?');
+      values.push(currentMs(), id);
+      await db.prepare('UPDATE companies SET ' + updates.join(', ') + ' WHERE id = ?').run(...values);
+      invalidateCompanyCache();
+      await writePlatformAudit({
+        actorId: platformCtx.admin.id,
+        actorLabel: platformCtx.admin.username,
+        action: 'company.updated',
+        companyId: id,
+        details: changes,
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      if (needsPollerRestart) await restartTelegramPoller(id);
+      return { status: 200, body: { company: await platformCompanyResponse(id) } };
+    }
+
+    async function platformGetSharedChannels(req) {
+      await requirePlatformAdmin(req);
+      return {
+        status: 200,
+        body: {
+          channels: await platformChannelStatuses()
+        }
+      };
+    }
+
+    async function platformUpdateSharedChannel(req, params, body) {
+      const platformCtx = await requirePlatformAdmin(req);
+      if (params.channel !== 'whatsapp' && params.channel !== 'telegram') {
+        throw new HttpError(400, 'invalid', 'El canal debe ser whatsapp o telegram');
+      }
+      const patch = {};
+      if (Object.prototype.hasOwnProperty.call(body, 'mode')) patch.mode = body.mode;
+      if (Object.prototype.hasOwnProperty.call(body, 'config')) {
+        if (!body.config || typeof body.config !== 'object' || Array.isArray(body.config)) {
+          throw new HttpError(400, 'invalid', 'La configuración del canal debe ser un objeto');
+        }
+        patch.config = body.config;
+      }
+      if (!Object.keys(patch).length) throw new HttpError(400, 'invalid', 'No hay cambios para el canal');
+
+      try {
+        await channels.setPlatformChannelConfig(db, params.channel, patch, {
+          encryptionKey: config.encryptionKey,
+          platformAdminId: platformCtx.admin.id
+        });
+      } catch (error) {
+        if (error && /APP_ENCRYPTION_KEY/.test(String(error.message || ''))) {
+          throw new HttpError(500, 'server_config', 'Falta configurar APP_ENCRYPTION_KEY en el servidor');
+        }
+        throw new HttpError(400, 'invalid', error.message || 'No se pudo guardar el canal compartido');
+      }
+      if (params.channel === 'telegram') await restartPlatformTelegramPoller();
+      await writePlatformAudit({
+        actorId: platformCtx.admin.id,
+        actorLabel: platformCtx.admin.username,
+        action: 'platform.channel.updated',
+        details: {
+          channel: params.channel,
+          mode: patch.mode,
+          fields: patch.config ? Object.keys(patch.config) : []
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          channels: await platformChannelStatuses()
+        }
+      };
+    }
+
+    async function platformGetChannels(req, params) {
+      await requirePlatformAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      const row = await db.prepare('SELECT id, slug, name, active FROM companies WHERE id = ?').get(id);
+      if (!row) throw new HttpError(404, 'not_found', 'Empresa no encontrada');
+      return {
+        status: 200,
+        body: {
+          company: { id: row.id, slug: row.slug, name: row.name, active: !!row.active },
+          channels: await tenantChannelStatuses(id)
+        }
+      };
+    }
+
+    async function platformCompanyLogo(req, res, params) {
+      await requirePlatformAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      const row = await db.prepare('SELECT id, logo_data FROM companies WHERE id = ?').get(id);
+      if (!row) throw new HttpError(404, 'not_found', 'Empresa no encontrada');
+      return sendCompanyLogo(res, row.logo_data);
+    }
+
+    async function platformUpdateChannel(req, params, body) {
+      const platformCtx = await requirePlatformAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      if (params.channel !== 'whatsapp' && params.channel !== 'telegram') {
+        throw new HttpError(400, 'invalid', 'El canal debe ser whatsapp o telegram');
+      }
+      const company = await db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
+      if (!company) throw new HttpError(404, 'not_found', 'Empresa no encontrada');
+
+      const hasSource = Object.prototype.hasOwnProperty.call(body, 'source');
+      let source = null;
+      if (hasSource) {
+        if (body.source !== 'company' && body.source !== 'platform') {
+          throw new HttpError(400, 'invalid', 'El origen del canal debe ser company o platform');
+        }
+        source = body.source;
+      }
+      const patch = {};
+      if (Object.prototype.hasOwnProperty.call(body, 'mode')) patch.mode = body.mode;
+      if (Object.prototype.hasOwnProperty.call(body, 'enabled')) patch.enabled = body.enabled;
+      if (Object.prototype.hasOwnProperty.call(body, 'config')) {
+        if (!body.config || typeof body.config !== 'object' || Array.isArray(body.config)) {
+          throw new HttpError(400, 'invalid', 'La configuración del canal debe ser un objeto');
+        }
+        patch.config = body.config;
+      }
+      if (!Object.keys(patch).length && !hasSource) throw new HttpError(400, 'invalid', 'No hay cambios para el canal');
+
+      try {
+        if (Object.keys(patch).length) {
+          await channels.setChannelConfig(db, id, params.channel, patch, {
+            encryptionKey: config.encryptionKey,
+            platformAdminId: platformCtx.admin.id
+          });
+        }
+        if (hasSource) {
+          await channels.setChannelSource(db, id, params.channel, source);
+        }
+      } catch (error) {
+        if (error && /APP_ENCRYPTION_KEY/.test(String(error.message || ''))) {
+          throw new HttpError(500, 'server_config', 'Falta configurar APP_ENCRYPTION_KEY en el servidor');
+        }
+        throw new HttpError(400, 'invalid', error.message || 'No se pudo guardar el canal');
+      }
+      if (params.channel === 'telegram') await restartTelegramPoller(id);
+      await writePlatformAudit({
+        actorId: platformCtx.admin.id,
+        actorLabel: platformCtx.admin.username,
+        action: 'company.channel.updated',
+        companyId: id,
+        details: {
+          channel: params.channel,
+          mode: patch.mode,
+          enabled: patch.enabled,
+          source: hasSource ? source : undefined,
+          fields: patch.config ? Object.keys(patch.config) : []
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          company: { id: company.id, slug: company.slug, name: company.name },
+          channels: await tenantChannelStatuses(id)
+        }
+      };
+    }
+
+    /* ---------- routes ---------- */
+
+    const routes = [
+      { method: 'GET', pattern: compilePattern('/api/health'), scope: 'any', handler: async () => ({ status: 200, body: { ok: true, now: currentMs() } }) },
+      { method: 'GET', pattern: compilePattern('/api/time'), scope: 'any', handler: async (ctx) => ({ status: 200, body: { now: currentMs(), tz: ctx.company ? ctx.company.timezone : config.tz } }) },
+      { method: 'GET', pattern: compilePattern('/api/auth/me'), scope: 'tenant', handler: async (ctx) => {
+        const adminCtx = await getAdmin(ctx.req);
+        const employeeCtx = await getEmployee(ctx.req);
+        const company = {
+          id: ctx.company.id,
+          slug: ctx.company.slug,
+          name: ctx.company.name,
+          shortName: ctx.company.short_name || ctx.company.name
+        };
+        if (adminCtx) {
+          company.logoUrl = ctx.company.logo_data
+            ? '/api/company/logo?v=' + encodeURIComponent(String(ctx.company.updated_at || 0))
+            : null;
+        }
+        return {
+          status: 200,
+          body: {
+            admin: adminCtx ? { id: adminCtx.admin.id, username: adminCtx.admin.username } : null,
+            employee: employeeCtx ? domain.publicEmployee(employeeCtx.employee) : null,
+            tz: ctx.company.timezone,
+            now: currentMs(),
+            company
+          }
+        };
+      } },
+      { method: 'GET', pattern: compilePattern('/api/company/logo'), scope: 'tenant', handler: async (ctx) => adminCompanyLogo(ctx.req, ctx.res) },
+      { method: 'POST', pattern: compilePattern('/api/auth/login'), scope: 'tenant', handler: async (ctx) => {
+        const body = await readJson(ctx.req);
+        if (body.role === 'admin') return loginAdmin(ctx.req, ctx.res, body);
+        return loginEmployee(ctx.req, ctx.res, body);
+      } },
+      { method: 'POST', pattern: compilePattern('/api/auth/logout'), scope: 'tenant', handler: async (ctx) => logout(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/api/me/overview'), scope: 'tenant', handler: async (ctx) => employeeOverview(ctx.req) },
+      { method: 'GET', pattern: compilePattern('/api/me/channels'), scope: 'tenant', handler: async (ctx) => employeeChannels(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/me/channels/:channel/link'), scope: 'tenant', handler: async (ctx) => employeeCreateChannelLink(ctx.req, ctx.params) },
+      { method: 'POST', pattern: compilePattern('/api/me/punch'), scope: 'tenant', handler: async (ctx) => employeePunch(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/me/report'), scope: 'tenant', handler: async (ctx) => employeeReport(ctx.req, ctx.url) },
+      { method: 'POST', pattern: compilePattern('/api/me/report/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptReport(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/me/pin'), scope: 'tenant', handler: async (ctx) => employeeChangePin(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/kiosk/branding'), scope: 'tenant', handler: async (ctx) => kioskBranding(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/kiosk/punch'), scope: 'tenant', handler: async (ctx) => kioskPunch(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/week'), scope: 'tenant', handler: async (ctx) => adminWeek(ctx.req, ctx.url) },
+      { method: 'GET', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminEmployees(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminCreateEmployee(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/punches'), scope: 'tenant', handler: async (ctx) => adminCreateManualPunch(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/void'), scope: 'tenant', handler: async (ctx) => adminVoidPunch(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/audit'), scope: 'tenant', handler: async (ctx) => adminAudit(ctx.req, ctx.url) },
+      { method: 'GET', pattern: compilePattern('/api/admin/sites'), scope: 'tenant', handler: async (ctx) => adminSites(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/sites'), scope: 'tenant', handler: async (ctx) => adminCreateSite(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/sites/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateSite(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/settings'), scope: 'tenant', handler: async (ctx) => adminUpdateSettings(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/password'), scope: 'tenant', handler: async (ctx) => adminChangePassword(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/export'), scope: 'tenant', handler: async (ctx) => adminExport(ctx.req, ctx.res, ctx.url) },
+      { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappVerify(ctx.req, ctx.res, ctx.url) },
+      { method: 'POST', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappWebhook(ctx.req, ctx.res) },
+      { method: 'POST', pattern: compilePattern('/webhooks/telegram'), scope: 'tenant', handler: async (ctx) => telegramWebhook(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'platform', handler: async (ctx) => platformWhatsappVerify(ctx.req, ctx.res, ctx.url) },
+      { method: 'POST', pattern: compilePattern('/webhooks/whatsapp'), scope: 'platform', handler: async (ctx) => platformWhatsappWebhook(ctx.req, ctx.res) },
+      { method: 'POST', pattern: compilePattern('/webhooks/telegram'), scope: 'platform', handler: async (ctx) => platformTelegramWebhook(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/api/platform/auth/me'), scope: 'platform', handler: async (ctx) => platformMe(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/platform/auth/login'), scope: 'platform', handler: async (ctx) => platformLogin(ctx.req, ctx.res, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/platform/auth/logout'), scope: 'platform', handler: async (ctx) => platformLogout(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformCreateAdmin(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/platform/admins/:id'), scope: 'platform', handler: async (ctx) => platformUpdateAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/platform/channels'), scope: 'platform', handler: async (ctx) => platformGetSharedChannels(ctx.req) },
+      { method: 'PATCH', pattern: compilePattern('/api/platform/channels/:channel'), scope: 'platform', handler: async (ctx) => platformUpdateSharedChannel(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/platform/companies'), scope: 'platform', handler: async (ctx) => platformListCompanies(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/platform/companies'), scope: 'platform', handler: async (ctx) => platformCreateCompany(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id'), scope: 'platform', handler: async (ctx) => platformUpdateCompany(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/logo'), scope: 'platform', handler: async (ctx) => platformCompanyLogo(ctx.req, ctx.res, ctx.params) },
+      { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/channels'), scope: 'platform', handler: async (ctx) => platformGetChannels(ctx.req, ctx.params) },
+      { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id/channels/:channel'), scope: 'platform', handler: async (ctx) => platformUpdateChannel(ctx.req, ctx.params, await readJson(ctx.req)) }
+    ];
+
+    /* ---------- static ---------- */
+
+    async function serveStatic(req, res, url) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.statusCode = 405;
+        res.setHeader('Allow', 'GET, HEAD');
+        res.end('Método no permitido');
+        return;
+      }
+      let pathname;
+      try {
+        pathname = decodeURIComponent(url.pathname);
+      } catch (_) {
+        res.statusCode = 400;
+        res.end('Solicitud inválida');
+        return;
+      }
+      if (pathname === '/') pathname = '/index.html';
+      if (pathname.endsWith('/')) pathname += 'index.html';
+      const relative = pathname.replace(/^\/+/, '');
+      let filePath = path.resolve(publicDir, relative);
+      if (!(filePath === publicDir || filePath.startsWith(publicDir + path.sep))) {
+        res.statusCode = 403;
+        res.end('Acceso denegado');
+        return;
+      }
+      if (!path.extname(filePath)) {
+        const htmlPath = filePath + '.html';
+        try {
+          await fsp.access(htmlPath, fs.constants.R_OK);
+          filePath = htmlPath;
+        } catch (_) { /* mantener */ }
+      }
+      let data;
+      try {
+        data = await fsp.readFile(filePath);
+      } catch (error) {
+        if (error && (error.code === 'ENOENT' || error.code === 'EISDIR')) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('No encontrado');
+        } else {
+          console.error('[static] error:', error.message);
+          res.statusCode = 500;
+          res.end('Error interno');
+        }
+        return;
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      if (filePath === path.join(publicDir, 'sw.js')) {
+        res.setHeader('Service-Worker-Allowed', '/');
+      }
+      res.setHeader('Content-Length', data.length);
+      if (req.method === 'HEAD') res.end();
+      else res.end(data);
+    }
+
+    function platformStaticAllowed(pathname) {
+      return pathname === '/platform.html' ||
+        pathname === '/privacidad.html' ||
+        pathname === '/favicon.ico' ||
+        pathname.startsWith('/assets/');
+    }
+
+    /* ---------- http server ---------- */
+
+    const server = http.createServer(async (req, res) => {
+      for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(key, value);
+      let url;
+      try {
+        url = new URL(req.url, 'http://localhost');
+      } catch (_) {
+        res.statusCode = 400;
+        res.end('Solicitud inválida');
+        return;
+      }
+      const pathname = url.pathname;
+      const apiLike = pathname.startsWith('/api/') || pathname.startsWith('/webhooks/');
+
+      try {
+        const hostInfo = await resolveHost(req.headers.host);
+        if (hostInfo.type === 'unknown') {
+          if (apiLike) throw new HttpError(404, 'unknown_host', 'Dominio no reconocido');
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('Dominio no reconocido');
+          return;
+        }
+        req.isPlatform = hostInfo.type === 'platform';
+        req.company = hostInfo.type === 'tenant' ? hostInfo.company : null;
+        if (req.company && !req.company.active) {
+          if (apiLike) throw new HttpError(403, 'company_inactive', 'Esta empresa está inactiva');
+          res.statusCode = 403;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('Esta empresa está inactiva');
+          return;
+        }
+
+        if (!apiLike) {
+          if (req.isPlatform) {
+            if (pathname === '/') {
+              const platformUrl = new URL('/platform.html' + url.search, 'http://localhost');
+              await serveStatic(req, res, platformUrl);
+              return;
+            }
+            if (!platformStaticAllowed(pathname)) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+              res.end('No encontrado');
+              return;
+            }
+            await serveStatic(req, res, url);
+            return;
+          }
+          if (pathname === '/platform.html' || pathname.startsWith('/assets/platform')) {
+            res.statusCode = 404;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end('No encontrado');
+            return;
+          }
+          try {
+            await serveStatic(req, res, url);
+          } catch (error) {
+            console.error('[static] error inesperado:', error);
+            if (!res.headersSent) { res.statusCode = 500; res.end('Error interno'); }
+          }
+          return;
+        }
+
+        if (pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+          const marker = req.headers['x-requested-with'];
+          if (marker !== 'reloj-checador') {
+            throw new HttpError(403, 'csrf', 'Solicitud no permitida');
+          }
+        }
+
+        const ctx = {
+          req,
+          res,
+          url,
+          params: {},
+          ip: clientIp(req),
+          userAgent: userAgent(req),
+          company: req.company,
+          isPlatform: req.isPlatform
+        };
+
+        let matched = false;
+        for (const route of routes) {
+          if (route.method !== req.method) continue;
+          const scope = route.scope || 'tenant';
+          if (scope === 'tenant' && req.isPlatform) continue;
+          if (scope === 'platform' && !req.isPlatform) continue;
+          const match = route.pattern.exec(pathname);
+          if (!match) continue;
+          matched = true;
+          ctx.params = match.groups || {};
+          const outcome = await route.handler(ctx);
+          if (outcome) sendJson(res, outcome.status || 200, outcome.body, outcome.headers);
+          break;
+        }
+        if (!matched) {
+          throw new HttpError(404, 'not_found', 'Ruta no encontrada');
+        }
+      } catch (error) {
+        if (res.writableEnded) return;
+        if (error instanceof HttpError) {
+          if (apiLike) {
+            sendJson(res, error.status, Object.assign({}, error.extra || {}, {
+              error: error.message,
+              code: error.code
+            }));
+          } else {
+            res.statusCode = error.status;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end(error.message);
+          }
+        } else {
+          console.error('[api] error no controlado:', error);
+          if (apiLike) {
+            sendJson(res, 500, { error: 'Error interno del servidor', code: 'internal' });
+          } else {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end('Error interno');
+          }
+        }
+      }
+    });
+
+    /* ---------- startup / shutdown ---------- */
+
+    const cleanupTimer = setInterval(() => {
+      auth.cleanupSessions(db).catch((error) => console.error('[sessions] error de limpieza:', error.message));
+      channelLinking.cleanupExpiredTokens(db).catch((error) => console.error('[canales] error de limpieza de códigos:', error.message));
+      limiter.prune(Date.now());
+    }, 3600000);
+    if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
+
+    try {
+      await startConfiguredTelegramPollers();
+    } catch (error) {
+      console.error('[telegram] no se pudieron iniciar los pollers:', error.message);
+    }
+
+    async function close() {
+      clearInterval(cleanupTimer);
+      await stopAllTelegramPollers();
+      await new Promise((resolve) => {
+        try {
+          if (server.listening && typeof server.closeAllConnections === 'function') {
+            server.closeAllConnections();
+          }
+          if (server.listening) server.close(() => resolve());
+          else resolve();
+        } catch (_) {
+          resolve();
+        }
+      });
+      try {
+        await db.close();
+      } catch (error) {
+        console.error('[db] error al cerrar:', error.message);
+      }
+    }
+
+    return { server, db, config, bootstrap, close };
+  } catch (error) {
+    try { await db.close(); } catch (_) { /* ignore */ }
+    throw error;
+  }
+}
+
+module.exports = { createApplication, resolveConfig, ensurePlatformAdmin, HttpError };
