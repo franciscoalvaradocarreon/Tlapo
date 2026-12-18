@@ -535,6 +535,97 @@
 
   /* ---------- sites ---------- */
 
+  var siteMap = null;
+  var siteMarker = null;
+
+  function siteFormCoordinates() {
+    var latText = $('site-lat').value.trim();
+    var lonText = $('site-lon').value.trim();
+    if (!latText || !lonText) return null;
+    var lat = Number(latText);
+    var lon = Number(lonText);
+    if (!isFinite(lat) || lat < -90 || lat > 90 || !isFinite(lon) || lon < -180 || lon > 180) return null;
+    return { lat: lat, lon: lon };
+  }
+
+  function setSiteMarker(lat, lon, center) {
+    if (!siteMap || !window.L) return;
+    var point = [lat, lon];
+    if (!siteMarker) {
+      siteMarker = window.L.marker(point, { draggable: true }).addTo(siteMap);
+      siteMarker.on('dragend', function () {
+        var position = siteMarker.getLatLng();
+        $('site-lat').value = position.lat.toFixed(6);
+        $('site-lon').value = position.lng.toFixed(6);
+      });
+    } else {
+      siteMarker.setLatLng(point);
+    }
+    if (center) siteMap.setView(point, Math.max(siteMap.getZoom(), 15));
+  }
+
+  function setSiteCoordinates(lat, lon, center) {
+    $('site-lat').value = lat.toFixed(6);
+    $('site-lon').value = lon.toFixed(6);
+    setSiteMarker(lat, lon, center);
+  }
+
+  function syncSiteMapFromForm(center) {
+    if (!siteMap) return;
+    var coords = siteFormCoordinates();
+    if (!coords) return;
+    setSiteMarker(coords.lat, coords.lon, center);
+  }
+
+  function ensureSiteMap() {
+    if (siteMap) return siteMap;
+    var wrap = $('site-map-wrap');
+    if (!window.L) {
+      if (wrap) wrap.hidden = true;
+      return null;
+    }
+    window.L.Icon.Default.imagePath = '/vendor/leaflet/images/';
+    siteMap = window.L.map('site-map', {
+      scrollWheelZoom: false,
+      zoomControl: true
+    }).setView([19.4326, -99.1332], 5);
+    var tiles = window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+    });
+    var tileErrorShown = false;
+    tiles.on('tileerror', function () {
+      if (tileErrorShown) return;
+      tileErrorShown = true;
+      $('site-map-hint').textContent = 'No se pudo cargar el mapa; puedes escribir las coordenadas manualmente.';
+    });
+    tiles.addTo(siteMap);
+    siteMap.on('click', function (event) {
+      setSiteCoordinates(event.latlng.lat, event.latlng.lng, false);
+      setError('site-error', '');
+    });
+    return siteMap;
+  }
+
+  function prepareSiteMap() {
+    var map = ensureSiteMap();
+    if (!map) return;
+    setTimeout(function () {
+      map.invalidateSize();
+      var coords = siteFormCoordinates();
+      if (coords) {
+        setSiteMarker(coords.lat, coords.lon, true);
+        return;
+      }
+      var first = (state.sites || [])[0];
+      if (first && isFinite(Number(first.lat)) && isFinite(Number(first.lon))) {
+        map.setView([Number(first.lat), Number(first.lon)], 14);
+      } else {
+        map.setView([19.4326, -99.1332], 5);
+      }
+    }, 30);
+  }
+
   async function loadSites() {
     try {
       var data = await RC.api.get('/api/admin/sites');
@@ -591,6 +682,7 @@
     setError('site-error', '');
     openDialog('site-dialog');
     $('site-name').focus();
+    prepareSiteMap();
   }
 
   async function saveSite(event) {
@@ -640,6 +732,7 @@
       function (position) {
         $('site-lat').value = position.coords.latitude.toFixed(6);
         $('site-lon').value = position.coords.longitude.toFixed(6);
+        syncSiteMapFromForm(true);
         setError('site-error', '');
         button.disabled = false;
         button.textContent = original;
@@ -1056,6 +1149,8 @@
     $('add-site-btn').addEventListener('click', function () { openSiteDialog(null); });
     $('site-form').addEventListener('submit', saveSite);
     $('site-use-geo').addEventListener('click', useDeviceLocation);
+    $('site-lat').addEventListener('change', function () { syncSiteMapFromForm(true); });
+    $('site-lon').addEventListener('change', function () { syncSiteMapFromForm(true); });
     $('require-location').addEventListener('change', toggleRequireLocation);
     $('channel-options').addEventListener('click', function (event) {
       var button = event.target.closest('[data-channel]');

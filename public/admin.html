@@ -10,8 +10,10 @@
   <title>Administración · Tlapo</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/common.js" defer></script>
+  <script src="/vendor/leaflet/leaflet.js" defer></script>
   <script src="/assets/admin.js" defer></script>
 </head>
 <body>
@@ -451,6 +453,11 @@
           <span class="field-label">Nombre</span>
           <input class="input" id="site-name" maxlength="80" placeholder="Ej. Matriz" autocomplete="off" required>
         </label>
+        <div class="field" id="site-map-wrap">
+          <span class="field-label">Elegir en el mapa</span>
+          <div class="site-map" id="site-map" role="application" aria-label="Mapa para elegir la ubicación"></div>
+          <p class="field-hint" id="site-map-hint">Haz clic en el mapa o arrastra el marcador para elegir el punto.</p>
+        </div>
         <div class="form-grid form-grid-2">
           <label class="field" for="site-lat">
             <span class="field-label">Latitud</span>

@@ -87,7 +87,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 
 - **Asistencia**: semana, empleado, jornadas, marcas, exportación CSV.
 - **Empleados**: código, PIN, teléfono, rol y estado. Un empleado inactivo no inicia sesión ni marca.
-- **Ubicaciones**: geocercas con radio. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
+- **Ubicaciones**: geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
 - **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
 - **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.

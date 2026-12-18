@@ -1,6 +1,6 @@
 /* Service worker de Tlapo.
    Si cambias archivos de la interfaz, sube CACHE_VERSION para forzar la actualización. */
-const CACHE_VERSION = 'tlapo-v12';
+const CACHE_VERSION = 'tlapo-v13';
 
 const SHELL = [
   '/',
@@ -17,6 +17,13 @@ const SHELL = [
   '/assets/app.js',
   '/assets/kiosk.js',
   '/assets/admin.js',
+  '/vendor/leaflet/leaflet.css',
+  '/vendor/leaflet/leaflet.js',
+  '/vendor/leaflet/images/layers.png',
+  '/vendor/leaflet/images/layers-2x.png',
+  '/vendor/leaflet/images/marker-icon.png',
+  '/vendor/leaflet/images/marker-icon-2x.png',
+  '/vendor/leaflet/images/marker-shadow.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
