@@ -1136,11 +1136,12 @@ async function createApplication(options = {}) {
       };
     }
 
-    async function adminCompanyLogo(req, res) {
-      const company = req.company;
-      await requireAdmin(req);
-      return sendCompanyLogo(res, company.logo_data);
-    }
+      async function tenantCompanyLogo(req, res) {
+        const company = req.company;
+        const adminCtx = await getAdmin(req);
+        if (!adminCtx) await requireEmployee(req);
+        return sendCompanyLogo(res, company.logo_data);
+      }
 
     async function adminChannels(req) {
       const company = req.company;
@@ -2443,7 +2444,7 @@ async function createApplication(options = {}) {
           name: ctx.company.name,
           shortName: ctx.company.short_name || ctx.company.name
         };
-        if (adminCtx) {
+        if (adminCtx || employeeCtx) {
           company.logoUrl = ctx.company.logo_data
             ? '/api/company/logo?v=' + encodeURIComponent(String(ctx.company.updated_at || 0))
             : null;
@@ -2459,7 +2460,7 @@ async function createApplication(options = {}) {
           }
         };
       } },
-      { method: 'GET', pattern: compilePattern('/api/company/logo'), scope: 'tenant', handler: async (ctx) => adminCompanyLogo(ctx.req, ctx.res) },
+      { method: 'GET', pattern: compilePattern('/api/company/logo'), scope: 'tenant', handler: async (ctx) => tenantCompanyLogo(ctx.req, ctx.res) },
       { method: 'POST', pattern: compilePattern('/api/auth/login'), scope: 'tenant', handler: async (ctx) => {
         const body = await readJson(ctx.req);
         if (body.role === 'admin') return loginAdmin(ctx.req, ctx.res, body);

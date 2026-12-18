@@ -636,6 +636,47 @@
     refresh();
   }
 
+  function monogramOf(value) {
+    var text = String(value || '').trim();
+    if (!text) return '\u2014';
+    var words = text.split(/\s+/);
+    if (words.length > 1) return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+    return text.charAt(0).toUpperCase();
+  }
+
+  function renderEmployeeBrand(company) {
+    var wrap = $('employee-company-brand');
+    var image = $('employee-company-logo');
+    var monogram = $('employee-company-monogram');
+    if (!wrap || !image || !monogram) return;
+    var name = String((company && company.name) || '').trim();
+    var shortName = String((company && company.shortName) || name).trim();
+    var logoUrl = company && company.logoUrl;
+    if (!name && !logoUrl) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    wrap.title = name;
+    wrap.setAttribute('aria-label', name ? 'Empresa: ' + name : 'Empresa');
+    function showMonogram() {
+      image.hidden = true;
+      image.removeAttribute('src');
+      image.onerror = null;
+      monogram.hidden = false;
+      monogram.textContent = monogramOf(shortName);
+    }
+    if (logoUrl) {
+      image.alt = '';
+      image.onerror = showMonogram;
+      image.src = logoUrl;
+      image.hidden = false;
+      monogram.hidden = true;
+    } else {
+      showMonogram();
+    }
+  }
+
   async function init() {
     var session;
     try {
@@ -650,6 +691,7 @@
     }
     state.tz = session.tz;
     state.offset = session.now - Date.now();
+    renderEmployeeBrand(session.company || {});
 
     $('logout-btn').addEventListener('click', function () { RC.logout(); });
     $('punch-btn').addEventListener('click', punch);

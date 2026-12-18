@@ -630,6 +630,17 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
     assert.equal(response.headers['content-type'], 'image/png');
     assert.equal(response.buffer.equals(logoBuffer), true);
 
+    const employee = await createEmployee(admin);
+    const staff = await loginEmployee(ctx, 'marca');
+    response = await staff.get('/api/auth/me');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.employee.code, '101');
+    assert.match(response.data.company.logoUrl, /^\/api\/company\/logo\?v=/);
+    response = await staff.get('/api/company/logo');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['content-type'], 'image/png');
+    assert.equal(response.buffer.equals(logoBuffer), true);
+
     response = await tenantAnon.get('/api/company/logo');
     assert.equal(response.status, 401);
     response = await ctx.client().get('/api/platform/companies/' + company.company.id + '/logo');
@@ -670,6 +681,9 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
     assert.equal(response.data.company.shortName, '');
     assert.equal(response.data.company.hasLogo, false);
     response = await admin.get('/api/auth/me');
+    assert.equal(response.data.company.shortName, 'Empresa Patito');
+    assert.equal(response.data.company.logoUrl, null);
+    response = await staff.get('/api/auth/me');
     assert.equal(response.data.company.shortName, 'Empresa Patito');
     assert.equal(response.data.company.logoUrl, null);
     response = await admin.get('/api/company/logo');
