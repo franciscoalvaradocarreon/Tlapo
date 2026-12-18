@@ -591,6 +591,8 @@
     }).setView([19.4326, -99.1332], 5);
     var tiles = window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
+      // OSM exige un Referer válido; la política global de Tlapo es same-origin.
+      referrerPolicy: 'strict-origin-when-cross-origin',
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
     });
     var tileErrorShown = false;
