@@ -1,4 +1,4 @@
-name: CI (pruebas, QA del esquema, empaquetar)
+name: CI (pruebas y QA del esquema)
 
 on:
   push:
@@ -123,21 +123,3 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/TLAPO_CI
           DB_SCHEMA: Tlapo
         run: node scripts/check-schema.js
-
-  paquete:
-    name: Paquete de artefactos
-    runs-on: ubuntu-latest
-    needs: [pruebas, esquema, guardia-secretos]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-      - name: Empaquetar aplicación
-        run: |
-          mkdir -p dist
-          npm pack --pack-destination dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tlapo-paquete
-          path: dist/*.tgz

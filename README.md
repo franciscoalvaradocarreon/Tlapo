@@ -250,8 +250,8 @@ El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita 
 
 ## CI/CD y respaldos
 
-- **CI**: se ejecuta en push a `main`, pull requests y manualmente. Usa Node 24 y PostgreSQL 17 para revisar secretos versionados, validar sintaxis, correr la suite, aplicar el esquema en limpio y empaquetar con `npm pack`.
-- **Release**: al publicar un tag `v*` construye y publica la imagen en `ghcr.io/franciscoalvaradocarreon/tlapo`, adjunta el paquete de código al GitHub Release y llama al despliegue.
+- **CI**: se ejecuta en push a `main`, pull requests y manualmente. Usa Node 24 y PostgreSQL 17 para revisar secretos versionados, validar sintaxis, correr la suite y aplicar el esquema en limpio. No publica paquetes con código fuente.
+- **Release**: al publicar un tag `v*` construye y publica la imagen en `ghcr.io/franciscoalvaradocarreon/tlapo` y llama al despliegue. No adjunta paquetes con código fuente; la imagen contiene solo el runtime necesario para ejecutar la aplicación.
 - **CD**: reutilizable y también manual. Entra por SSH a `/opt/tlapo`, fija el tag en `.env`, actualiza el contenedor y verifica salud e imagen.
 - **E2E**: Playwright con PostgreSQL efímero; cubre inicio de sesión de plataforma, alta de empresa y rechazo de credenciales incorrectas.
 - **Dependabot / Dependency review**: actualiza npm, GitHub Actions y Docker; revisa las dependencias nuevas en cada pull request.

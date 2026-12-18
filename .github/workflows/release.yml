@@ -1,4 +1,4 @@
-name: Release (imagen en GHCR + paquete)
+name: Release (imagen en GHCR)
 
 on:
   push:
@@ -44,26 +44,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  paquete:
-    name: Paquete de código en el Release
+  release:
+    name: Publicar Release
     runs-on: ubuntu-latest
+    needs: imagen
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-      - name: Empaquetar aplicación
-        run: |
-          mkdir -p dist
-          npm pack --pack-destination dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tlapo-paquete
-          path: dist/*.tgz
       - name: Publicar Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.tgz
           generate_release_notes: true
           name: Tlapo ${{ github.ref_name }}
 
