@@ -240,7 +240,7 @@ svg { display: block; }
 .foot-identity strong { color: var(--ink-2); font-weight: 500; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .foot-identity span { font-size: 11.5px; color: var(--muted); }
 .foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.foot-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 
 .link-btn {
   padding: 0;
@@ -802,7 +802,7 @@ html[data-theme="dark"] .stamp { mix-blend-mode: normal; }
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.auth-side-foot { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--muted); }
+.auth-side-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12.5px; color: var(--muted); }
 .auth-main {
   position: relative;
   overflow: hidden;
