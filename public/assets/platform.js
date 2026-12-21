@@ -2,6 +2,7 @@
   'use strict';
 
   var MAX_LOGO_BYTES = 512 * 1024;
+  var PRIVACY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   var state = {
     me: null,
@@ -447,6 +448,11 @@
     var country = text('company-country').toUpperCase();
     var adminUsername = text('company-admin-username');
     var adminPassword = text('company-admin-password');
+    var legalName = text('company-legal-name');
+    var legalAddress = text('company-legal-address');
+    var privacyContactName = text('company-privacy-contact-name');
+    var privacyEmail = text('company-privacy-email');
+    var arcoContact = text('company-arco-contact');
     if (!name || !slug || !timezone || !country || !adminUsername) {
       setError(errorEl, 'Completa nombre, identificador, zona horaria, país y usuario administrador.');
       return;
@@ -455,12 +461,25 @@
       setError(errorEl, 'La contraseña del administrador debe tener al menos 10 caracteres.');
       return;
     }
+    if (!legalName || !legalAddress || !privacyContactName || !privacyEmail) {
+      setError(errorEl, 'Completa razón social, domicilio, responsable o área de privacidad y correo de contacto.');
+      return;
+    }
+    if (!PRIVACY_EMAIL_RE.test(privacyEmail)) {
+      setError(errorEl, 'El correo de contacto de privacidad no es válido.');
+      return;
+    }
     var body = {
       name: name,
       slug: slug,
       timezone: timezone,
       country: country,
-      adminUsername: adminUsername
+      adminUsername: adminUsername,
+      legalName: legalName,
+      legalAddress: legalAddress,
+      privacyContactName: privacyContactName,
+      privacyEmail: privacyEmail,
+      arcoContact: arcoContact
     };
     if (adminPassword) body.adminPassword = adminPassword;
     var submit = $('create-company-submit');
@@ -745,6 +764,11 @@
     $('edit-company-short-name').value = company.shortName || '';
     $('edit-company-timezone').value = company.timezone || state.defaultTimezone;
     $('edit-company-country').value = company.country || state.defaultCountry;
+    $('edit-company-legal-name').value = company.legalName || '';
+    $('edit-company-legal-address').value = company.legalAddress || '';
+    $('edit-company-privacy-contact-name').value = company.privacyContactName || '';
+    $('edit-company-privacy-email').value = company.privacyEmail || '';
+    $('edit-company-arco-contact').value = company.arcoContact || '';
     $('edit-company-active').checked = !!company.active;
     state.editCompanyLogo = null;
     state.editCompanyLogoDirty = false;
@@ -769,12 +793,21 @@
     var name = text('edit-company-name');
     var timezone = text('edit-company-timezone');
     var country = text('edit-company-country').toUpperCase();
+    var legalName = text('edit-company-legal-name');
+    var legalAddress = text('edit-company-legal-address');
+    var privacyContactName = text('edit-company-privacy-contact-name');
+    var privacyEmail = text('edit-company-privacy-email');
+    var arcoContact = text('edit-company-arco-contact');
     if (!id || !name || !timezone || !country) {
       setError(errorEl, 'Completa nombre, zona horaria y país.');
       return;
     }
     if (state.editCompanyLogoReading) {
       setError(errorEl, 'Espera a que termine de cargarse el logo.');
+      return;
+    }
+    if (privacyEmail && !PRIVACY_EMAIL_RE.test(privacyEmail)) {
+      setError(errorEl, 'El correo de contacto de privacidad no es válido.');
       return;
     }
     var submit = $('edit-company-submit');
@@ -785,6 +818,11 @@
         shortName: text('edit-company-short-name'),
         timezone: timezone,
         country: country,
+        legalName: legalName,
+        legalAddress: legalAddress,
+        privacyContactName: privacyContactName,
+        privacyEmail: privacyEmail,
+        arcoContact: arcoContact,
         active: $('edit-company-active').checked
       };
       if (state.editCompanyLogoDirty) body.logo = state.editCompanyLogo;

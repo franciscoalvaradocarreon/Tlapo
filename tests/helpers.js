@@ -254,7 +254,12 @@ function companyPayload(overrides) {
     name: 'Empresa Demo',
     slug: 'demo',
     adminUsername: COMPANY_ADMIN,
-    adminPassword: COMPANY_ADMIN_PASSWORD
+    adminPassword: COMPANY_ADMIN_PASSWORD,
+    legalName: 'Empresa Demo, S.A. de C.V.',
+    legalAddress: 'Av. Reforma 1, Ciudad de México',
+    privacyContactName: 'Área de Privacidad',
+    privacyEmail: 'privacidad@demo.mx',
+    arcoContact: 'privacidad@demo.mx'
   }, overrides || {});
   for (const key of Object.keys(payload)) {
     if (payload[key] === undefined) delete payload[key];

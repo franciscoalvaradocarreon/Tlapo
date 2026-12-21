@@ -294,6 +294,31 @@
           </label>
         </div>
         <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
+        <p class="field-hint">Estos datos aparecen en el aviso de privacidad de la empresa. El contacto ARCO es opcional; si queda vacío se usará el correo de contacto.</p>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="company-legal-name">
+            <span class="field-label">Razón social</span>
+            <input class="input" id="company-legal-name" maxlength="200" autocomplete="organization" required>
+          </label>
+          <label class="field" for="company-privacy-email">
+            <span class="field-label">Correo de contacto</span>
+            <input class="input" id="company-privacy-email" type="email" maxlength="254" autocomplete="email" placeholder="privacidad@empresa.mx" required>
+          </label>
+        </div>
+        <label class="field" for="company-legal-address">
+          <span class="field-label">Domicilio fiscal o del centro de trabajo</span>
+          <input class="input" id="company-legal-address" maxlength="300" autocomplete="street-address" required>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="company-privacy-contact-name">
+            <span class="field-label">Responsable o área de privacidad</span>
+            <input class="input" id="company-privacy-contact-name" maxlength="150" autocomplete="off" required>
+          </label>
+          <label class="field" for="company-arco-contact">
+            <span class="field-label">Contacto para derechos ARCO</span>
+            <input class="input" id="company-arco-contact" maxlength="254" autocomplete="off" placeholder="Opcional">
+          </label>
+        </div>
         <p class="form-error" id="create-company-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
@@ -345,6 +370,31 @@
           <label class="field" for="edit-company-country">
             <span class="field-label">País</span>
             <input class="input" id="edit-company-country" maxlength="2" autocomplete="off" placeholder="MX" required>
+          </label>
+        </div>
+        <p class="field-hint">Estos datos aparecen en el aviso de privacidad de la empresa. El contacto ARCO es opcional; si queda vacío se usará el correo de contacto.</p>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="edit-company-legal-name">
+            <span class="field-label">Razón social</span>
+            <input class="input" id="edit-company-legal-name" maxlength="200" autocomplete="organization">
+          </label>
+          <label class="field" for="edit-company-privacy-email">
+            <span class="field-label">Correo de contacto</span>
+            <input class="input" id="edit-company-privacy-email" type="email" maxlength="254" autocomplete="email" placeholder="privacidad@empresa.mx">
+          </label>
+        </div>
+        <label class="field" for="edit-company-legal-address">
+          <span class="field-label">Domicilio fiscal o del centro de trabajo</span>
+          <input class="input" id="edit-company-legal-address" maxlength="300" autocomplete="street-address">
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="edit-company-privacy-contact-name">
+            <span class="field-label">Responsable o área de privacidad</span>
+            <input class="input" id="edit-company-privacy-contact-name" maxlength="150" autocomplete="off">
+          </label>
+          <label class="field" for="edit-company-arco-contact">
+            <span class="field-label">Contacto para derechos ARCO</span>
+            <input class="input" id="edit-company-arco-contact" maxlength="254" autocomplete="off" placeholder="Opcional">
           </label>
         </div>
         <label class="field checkbox-field" for="edit-company-active">

@@ -1969,3 +1969,62 @@ test('CSRF, salud, tiempo, estáticas y protección de roles', async () => {
     await ctx.close();
   }
 });
+
+test('empresas: datos variables del aviso de privacidad', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    let response = await platform.post('/api/platform/companies', {
+      name: 'Sin aviso', slug: 'sin-aviso'
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.data.code, 'invalid');
+
+    const created = await createCompany(platform, {
+      slug: 'privacidad-demo',
+      name: 'Privacidad Demo',
+      legalName: 'Privacidad & Datos, S.A. de C.V.',
+      legalAddress: 'Av. Reforma 100, Ciudad de México',
+      privacyContactName: 'Dirección de Privacidad',
+      privacyEmail: 'privacidad@privacidad.mx',
+      arcoContact: 'Tel. 55 5555 5555'
+    });
+    assert.equal(created.company.legalName, 'Privacidad & Datos, S.A. de C.V.');
+    assert.equal(created.company.legalAddress, 'Av. Reforma 100, Ciudad de México');
+    assert.equal(created.company.privacyContactName, 'Dirección de Privacidad');
+    assert.equal(created.company.privacyEmail, 'privacidad@privacidad.mx');
+    assert.equal(created.company.arcoContact, 'Tel. 55 5555 5555');
+
+    const tenant = ctx.client(tenantHost('privacidad-demo'));
+    response = await tenant.get('/privacidad.html');
+    assert.equal(response.status, 200);
+    assert.match(response.text, /Privacidad &amp; Datos, S\.A\. de C\.V\./);
+    assert.doesNotMatch(response.text, /Privacidad & Datos, S\.A\. de C\.V\./);
+    assert.match(response.text, /Av\. Reforma 100, Ciudad de México/);
+    assert.match(response.text, /Dirección de Privacidad/);
+    assert.match(response.text, /privacidad@privacidad\.mx/);
+    assert.match(response.text, /Tel\. 55 5555 5555/);
+    assert.doesNotMatch(response.text, /\[Razón social\]/);
+    assert.doesNotMatch(response.text, /\[domicilio fiscal o del centro de trabajo\]/);
+    assert.doesNotMatch(response.text, /\[nombre o área\]/);
+    assert.doesNotMatch(response.text, /\[correo electrónico\]/);
+    assert.doesNotMatch(response.text, /\[correo o medio de contacto\]/);
+
+    response = await platform.patch('/api/platform/companies/' + created.company.id, {
+      privacyContactName: 'Área Legal',
+      arcoContact: ''
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.data.company.privacyContactName, 'Área Legal');
+    assert.equal(response.data.company.arcoContact, '');
+
+    response = await tenant.get('/privacidad.html');
+    assert.equal(response.status, 200);
+    assert.match(response.text, /Área Legal/);
+    assert.doesNotMatch(response.text, /Tel\. 55 5555 5555/);
+    assert.match(response.text, /privacidad@privacidad\.mx/);
+    assert.doesNotMatch(response.text, /\[correo o medio de contacto\]/);
+  } finally {
+    await ctx.close();
+  }
+});

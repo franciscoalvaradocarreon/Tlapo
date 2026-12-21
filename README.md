@@ -196,7 +196,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 - **CSRF**: todas las rutas `/api/*` que no son GET/HEAD/OPTIONS requieren la cabecera interna `X-Requested-With: reloj-checador`, que envían las interfaces. Los webhooks verifican su propia firma o secreto.
 - **Sesiones y contraseñas**: PIN y contraseñas con hash scrypt; sesiones en base con token hasheado. Las sesiones de empleado se invalidan al desactivar al empleado. En plataforma, desactivar una cuenta o restablecer su contraseña cierra sus sesiones; al cambiar la contraseña propia se conserva la sesión actual.
 - **Cifrado**: las credenciales de canales se cifran con AES-256-GCM; los secretos no se devuelven en las respuestas de estado.
-- **Privacidad**: el archivo `public/privacidad.html` sigue siendo una **plantilla**. En un escenario multiempresa cada empresa debe tener su propio aviso de privacidad y, cuando corresponda, un contrato como encargado del tratamiento. Antes de operar con personal real hay que completar y publicar el aviso de cada empresa y revisar los lineamientos internos; esta versión no tiene todavía un editor de aviso por empresa.
+- **Privacidad**: el aviso de `public/privacidad.html` se publica por empresa. Los datos legales (razón social, domicilio, responsable o área, correo de contacto y contacto ARCO) se capturan al crear la empresa en Plataforma y se pueden corregir en Editar empresa; el aviso de cada subdominio los sustituye. Las empresas existentes conservan los marcadores hasta que se completen. Sigue pendiente formalizar el contrato como encargado del tratamiento y revisar el texto con el área legal.
 
 ## Pruebas
 
@@ -297,7 +297,7 @@ docs/                     cumplimiento y lineamientos internos
 - Un mismo chat o teléfono solo puede tener una empresa activa a la vez en un canal compartido; para cambiar de empresa se genera un vínculo nuevo desde la app correspondiente.
 - La empresa no captura credenciales de canal; lo hace la plataforma. Tampoco hay pantalla para agregar más administradores dentro de la empresa: existe un administrador inicial y se pueden crear o actualizar usuarios con el script de contraseñas. Las cuentas de superadministración se crean, editan, desactivan y reactivan desde la vista Superadministradores de la plataforma.
 - El logo y el nombre corto de cada empresa se configuran desde Plataforma; la cuenta de administración de la empresa no los edita.
-- El aviso de privacidad es una plantilla global; falta configurarlo por empresa.
+- El aviso de privacidad usa los datos legales capturados por empresa; no hay editor de texto libre ni contrato de encargado.
 - No hay Row-Level Security en PostgreSQL; el aislamiento es por `company_id`, sesiones y pruebas de aplicación.
 - Solo hay subdominios por empresa; no hay dominios personalizados.
 - No hay monitoreo, métricas ni alertas integradas, ni cola de trabajos. Los pollers de Telegram viven en el proceso de la app.

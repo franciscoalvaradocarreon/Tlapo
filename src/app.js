@@ -405,6 +405,61 @@ async function createApplication(options = {}) {
       return text;
     }
 
+    const PRIVACY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const PRIVACY_FIELDS = [
+      { key: 'legalName', column: 'legal_name', label: 'La razón social', max: 200 },
+      { key: 'legalAddress', column: 'legal_address', label: 'El domicilio', max: 300 },
+      { key: 'privacyContactName', column: 'privacy_contact_name', label: 'El responsable o área de privacidad', max: 150 },
+      { key: 'privacyEmail', column: 'privacy_email', label: 'El correo de contacto de privacidad', max: 254, email: true },
+      { key: 'arcoContact', column: 'arco_contact', label: 'El medio de contacto para derechos ARCO', max: 254, required: false }
+    ];
+
+    function escapeHtml(value) {
+      return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    function readPrivacyField(body, field) {
+      if (!Object.prototype.hasOwnProperty.call(body, field.key)) return undefined;
+      const raw = body[field.key];
+      if (raw === null || raw === undefined) return null;
+      if (typeof raw !== 'string') throw new HttpError(400, 'invalid', field.label + ' debe ser texto');
+      const value = raw.replace(/\s+/g, ' ').trim();
+      if (value.length > field.max) throw new HttpError(400, 'invalid', field.label + ' excede el máximo de ' + field.max + ' caracteres');
+      if (field.email && value && !PRIVACY_EMAIL_RE.test(value)) {
+        throw new HttpError(400, 'invalid', field.label + ' no es un correo electrónico válido');
+      }
+      return value || null;
+    }
+
+    function privacyForCreate(body) {
+      const values = {};
+      for (const field of PRIVACY_FIELDS) {
+        const value = readPrivacyField(body, field);
+        if (field.required !== false && !value) throw new HttpError(400, 'invalid', field.label + ' debe completarse');
+        values[field.column] = value;
+      }
+      return values;
+    }
+
+    function renderPrivacyNotice(html, company) {
+      const replacements = [
+        ['[Razón social]', company.legal_name],
+        ['[domicilio fiscal o del centro de trabajo]', company.legal_address],
+        ['[nombre o área]', company.privacy_contact_name],
+        ['[correo electrónico]', company.privacy_email],
+        ['[correo o medio de contacto]', company.arco_contact || company.privacy_email]
+      ];
+      let output = html;
+      for (const [token, rawValue] of replacements) {
+        const value = String(rawValue || '').trim();
+        if (!value) continue;
+        output = output.split('<span class="placeholder">' + token + '</span>').join(escapeHtml(value));
+      }
+      return output;
+    }
+
     function optionalPhone(value, existingPhone, country) {
       if (value === undefined) return existingPhone === undefined ? null : existingPhone;
       if (value === null || value === '') return null;
@@ -528,6 +583,11 @@ async function createApplication(options = {}) {
         name: row.name,
         shortName: row.short_name || '',
         hasLogo: !!row.logo_data,
+        legalName: row.legal_name || '',
+        legalAddress: row.legal_address || '',
+        privacyContactName: row.privacy_contact_name || '',
+        privacyEmail: row.privacy_email || '',
+        arcoContact: row.arco_contact || '',
         slug: row.slug,
         active: !!row.active,
         timezone: row.timezone,
@@ -2162,13 +2222,14 @@ async function createApplication(options = {}) {
       if (await db.prepare('SELECT id FROM companies WHERE slug = ?').get(slug)) {
         throw new HttpError(409, 'duplicate_slug', 'Ya existe una empresa con ese identificador');
       }
+      const privacy = privacyForCreate(body);
       const nowMs = currentMs();
       let created;
       try {
         created = await db.tx(async (tx) => {
           const inserted = await tx.prepare(
-            'INSERT INTO companies (slug, name, active, timezone, country, created_at, updated_at) VALUES (?,?,1,?,?,?,?) RETURNING id'
-          ).run(slug, name, timezone, countryRaw, nowMs, nowMs);
+            'INSERT INTO companies (slug, name, active, timezone, country, legal_name, legal_address, privacy_contact_name, privacy_email, arco_contact, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?,?,?) RETURNING id'
+          ).run(slug, name, timezone, countryRaw, privacy.legal_name, privacy.legal_address, privacy.privacy_contact_name, privacy.privacy_email, privacy.arco_contact, nowMs, nowMs);
           const companyId = inserted.lastInsertRowid;
           await channels.ensureCompanyChannels(tx, companyId);
           await tx.prepare("INSERT INTO settings (company_id, key, value) VALUES (?, 'require_location', '0')").run(companyId);
@@ -2260,6 +2321,13 @@ async function createApplication(options = {}) {
         updates.push('logo_data = ?');
         values.push(logo);
         changes.logo = logo ? 'updated' : 'removed';
+      }
+      for (const field of PRIVACY_FIELDS) {
+        const value = readPrivacyField(body, field);
+        if (value === undefined) continue;
+        updates.push(field.column + ' = ?');
+        values.push(value);
+        changes[field.key] = value;
       }
       if (!updates.length) return { status: 200, body: { company: await platformCompanyResponse(id) } };
       updates.push('updated_at = ?');
@@ -2561,6 +2629,9 @@ async function createApplication(options = {}) {
           res.end('Error interno');
         }
         return;
+      }
+      if (req.company && filePath === path.join(publicDir, 'privacidad.html')) {
+        data = Buffer.from(renderPrivacyNotice(data.toString('utf8'), req.company), 'utf8');
       }
       const ext = path.extname(filePath).toLowerCase();
       res.statusCode = 200;

@@ -35,11 +35,21 @@ CREATE TABLE IF NOT EXISTS companies (
   active INTEGER NOT NULL DEFAULT 1,
   timezone TEXT NOT NULL DEFAULT 'America/Mexico_City',
   country TEXT NOT NULL DEFAULT 'MX',
+  legal_name TEXT,
+  legal_address TEXT,
+  privacy_contact_name TEXT,
+  privacy_email TEXT,
+  arco_contact TEXT,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS short_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_name TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_address TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_contact_name TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_email TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS arco_contact TEXT;
 
 CREATE TABLE IF NOT EXISTS company_channels (
   company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

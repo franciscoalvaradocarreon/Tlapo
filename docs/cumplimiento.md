@@ -85,7 +85,7 @@ Cuando se publiquen las disposiciones generales, revisa al menos:
 - **Registro inmutable:** anulaciones con motivo, altas manuales justificadas y bitácora de cada movimiento.
 - **Geolocalización solo al marcar**, con geocercas configurables, con opción de exigirla para app y canales de mensajería activos, y etiqueta de kiosco para equipos de la empresa.
 - **Sin biometría** por defecto; el PIN y el teléfono registrado son factores de identificación.
-- **Aviso de privacidad por empresa:** la plantilla incluida en `public/privacidad.html` debe adaptarse y publicarse para cada empresa responsable antes de operar con personal real. El sistema aún no ofrece un editor por empresa.
+- **Aviso de privacidad por empresa:** la plantilla incluida en `public/privacidad.html` se llena con los datos legales capturados al crear o editar la empresa en Plataforma (razón social, domicilio, responsable o área y contacto). El texto completo sigue siendo una plantilla y el contrato de encargado del tratamiento está pendiente.
 
 ## Brechas de Tlapo frente a la reforma
 
@@ -94,7 +94,7 @@ Cuando se publiquen las disposiciones generales, revisa al menos:
 - **Entrega a la autoridad:** el CSV y el resumen son útiles, pero aún no existe un formato oficial. Conviene preparar un expediente descargable por periodo.
 - **Acuerdo:** la aceptación semanal con hash es evidencia; conviene complementarla con lineamientos internos firmados y una constancia de aceptación del método de registro.
 - **Descansos y comidas:** el reloj cuenta el tiempo entre marcas; todavía no hay una forma de marcar o excluir descansos. La STPS debe determinar si cuentan.
-- **Retención y privacidad:** falta un aviso de privacidad propio por empresa y un procedimiento documentado de conservación; el texto actual de privacidad es una plantilla.
+- **Retención y privacidad:** falta un procedimiento documentado de conservación y el contrato de encargado; el aviso ya usa los datos legales por empresa, pero el texto debe revisarse con el área legal.
 - **Coherencia del aviso de privacidad:** el aviso menciona el cálculo de horas ordinarias, extraordinarias, retardos, ausencias y descansos; hoy no todos esos cálculos existen.
 - **Pendientes externos:** ámbito, excepciones, gradualidad, especificaciones técnicas y posible registro o formato de entrega ante la STPS siguen sin publicarse.
 
