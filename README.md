@@ -188,7 +188,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 
 ## Operación y seguridad
 
-- **Respaldos**: `npm run backup` usa `pg_dump` y crea un archivo comprimido personalizado en `data/backups/tlapo-<fecha>.dump`. Restaura con `pg_restore --no-owner --no-privileges --dbname <DATABASE_URL> <archivo>`. El respaldo cubre toda la base (todas las empresas). Programa el comando con el Programador de tareas o cron, con retención definida.
+- **Respaldos**: en local `npm run backup` usa `pg_dump` y crea un archivo comprimido personalizado en `data/backups/tlapo-<fecha>.dump`; en producción `deploy/backup-tlapo.sh` corre diario a las 02:30 UTC con retención local de 14 días y copia externa de 30 días. Restaura con `pg_restore --no-owner --no-privileges --dbname <DATABASE_URL> <archivo>`. El respaldo cubre toda la base (todas las empresas). Consulta `docs/respaldos.md` para programación, RTO medido, simulacro y responsables.
 - **Contraseñas**:
   - Superadministrador de plataforma: usa la vista **Superadministradores** del panel de plataforma para crear cuentas, editar el usuario, restablecer la contraseña y desactivar o reactivar. Como recuperación por consola: `npm run set-platform-password -- --username superadmin --password "..."`. Si no existe y no hay otros, lo crea; no crea usuarios nuevos si ya hay otros.
   - Administrador de una empresa: `npm run set-admin-password -- --company <slug> --username <usuario> --password "..."`. Crea el administrador si no existe dentro de la empresa.
@@ -256,7 +256,7 @@ El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita 
 - **E2E**: Playwright con PostgreSQL efímero; cubre inicio de sesión de plataforma, alta de empresa y rechazo de credenciales incorrectas.
 - **Dependabot / Dependency review**: actualiza npm, GitHub Actions y Docker; revisa las dependencias nuevas en cada pull request.
 - **Uptime Tlapo**: consulta `/api/health` y la portada cada 15 minutos desde GitHub.
-- **Guardia de respaldos**: comprueba diariamente el respaldo local, su integridad con `pg_restore --list` y la copia en OCI.
+- **Guardia de respaldos**: comprueba diariamente el respaldo local, su integridad con `pg_restore --list`, la copia en OCI y ejecuta el simulacro de restauración en una base temporal. Ver `docs/respaldos.md`.
 - **Respaldos Tlapo**: `deploy/backup-tlapo.sh` corre diariamente a las 02:30 del servidor; conserva 14 días en `/opt/tlapo/respaldos` y 30 días en `sirve-sih-respaldos/tlapo/base`.
 - **Secretos del repo**: `SSH_HOST`, `SSH_USER` y `SSH_KEY`. GHCR y la publicación del release usan el `GITHUB_TOKEN` automático.
 

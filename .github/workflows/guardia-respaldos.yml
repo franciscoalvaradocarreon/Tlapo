@@ -49,3 +49,18 @@ jobs:
           done
           echo "::error::La guardia de respaldos falló tres veces."
           exit 1
+
+      - name: Probar restauración en una base separada
+        env:
+          HOST: ${{ secrets.SSH_HOST }}
+          USUARIO: ${{ secrets.SSH_USER }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOST:-}" ] || [ -z "${USUARIO:-}" ]; then
+            echo "::error::Faltan SSH_HOST o SSH_USER."
+            exit 1
+          fi
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+            "$USUARIO@$HOST" "/opt/tlapo/deploy/restore-tlapo-test.sh --bucket"
