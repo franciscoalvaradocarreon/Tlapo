@@ -71,7 +71,20 @@ function compilePattern(pattern) {
 }
 
 function generatePassword() {
-  return crypto.randomBytes(12).toString('base64url').slice(0, 16);
+  const sets = [
+    'ABCDEFGHJKLMNPQRSTUVWXYZ',
+    'abcdefghijkmnopqrstuvwxyz',
+    '23456789',
+    '!@#$%+-_'
+  ];
+  const all = sets.join('');
+  const chars = sets.map((set) => set[crypto.randomInt(set.length)]);
+  while (chars.length < 20) chars.push(all[crypto.randomInt(all.length)]);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
 }
 
 function normalizeHostHeader(raw) {
@@ -149,8 +162,8 @@ async function ensurePlatformAdmin(db, config) {
     password = generatePassword();
     generated = true;
   }
-  if (!validators.isValidPassword(password)) {
-    throw new Error('PLATFORM_ADMIN_PASSWORD debe tener al menos 10 caracteres');
+    if (!validators.isValidPlatformPassword(password)) {
+      throw new Error('PLATFORM_ADMIN_PASSWORD debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo');
   }
   await db.prepare(
     'INSERT INTO platform_admins (username, password_hash, created_at) VALUES (?,?,?)'
@@ -2298,6 +2311,36 @@ async function createApplication(options = {}) {
       };
     }
 
+    async function platformAuditList(req, url) {
+      await requirePlatformAdmin(req);
+      let limit = Number(url.searchParams.get('limit') || 100);
+      if (!Number.isFinite(limit)) limit = 100;
+      limit = Math.max(1, Math.min(200, Math.floor(limit)));
+      const rows = await db.prepare(`
+        SELECT pa.id, pa.at, pa.actor_label, pa.action, pa.details, pa.ip,
+               c.name AS company_name, c.slug AS company_slug
+        FROM platform_audit pa
+        LEFT JOIN companies c ON c.id = pa.company_id
+        ORDER BY pa.at DESC, pa.id DESC
+        LIMIT ?
+      `).all(limit);
+      return {
+        status: 200,
+        body: {
+          events: rows.map((row) => ({
+            id: row.id,
+            at: row.at,
+            actor: row.actor_label || '',
+            action: row.action,
+            company: row.company_name || '',
+            companySlug: row.company_slug || '',
+            details: row.details || '',
+            ip: row.ip || ''
+          }))
+        }
+      };
+    }
+
     async function platformCreateAdmin(req, body) {
       const context = await requirePlatformAdmin(req);
       const username = textField(body.username, 'El usuario', { max: 32 });
@@ -2307,8 +2350,8 @@ async function createApplication(options = {}) {
       let password = typeof body.password === 'string' ? body.password : '';
       const generated = !password;
       if (!password) password = generatePassword();
-      if (!validators.isValidPassword(password)) {
-        throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+      if (!validators.isValidPlatformPassword(password)) {
+        throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo');
       }
       const nowMs = currentMs();
       let created;
@@ -2374,8 +2417,8 @@ async function createApplication(options = {}) {
           password = generatePassword();
           generated = true;
         }
-        if (!validators.isValidPassword(password)) {
-          throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+        if (!validators.isValidPlatformPassword(password)) {
+          throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo');
         }
       }
 
@@ -2909,7 +2952,8 @@ async function createApplication(options = {}) {
         { method: 'POST', pattern: compilePattern('/api/platform/auth/2fa/enable'), scope: 'platform', handler: async (ctx) => platformEnableTwoFactor(ctx.req, await readJson(ctx.req)) },
         { method: 'POST', pattern: compilePattern('/api/platform/auth/2fa/disable'), scope: 'platform', handler: async (ctx) => platformDisableTwoFactor(ctx.req, await readJson(ctx.req)) },
         { method: 'GET', pattern: compilePattern('/api/platform/domain-check'), scope: 'platform', handler: async (ctx) => platformDomainCheck(ctx.req, ctx.url) },
-      { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
+        { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
+        { method: 'GET', pattern: compilePattern('/api/platform/audit'), scope: 'platform', handler: async (ctx) => platformAuditList(ctx.req, ctx.url) },
       { method: 'POST', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformCreateAdmin(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/platform/admins/:id'), scope: 'platform', handler: async (ctx) => platformUpdateAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/platform/channels'), scope: 'platform', handler: async (ctx) => platformGetSharedChannels(ctx.req) },

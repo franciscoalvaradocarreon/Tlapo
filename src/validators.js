@@ -29,6 +29,16 @@ function isValidPassword(value) {
   return typeof value === 'string' && value.length >= 10 && value.length <= 200;
 }
 
+function isValidPlatformPassword(value) {
+  return typeof value === 'string' &&
+    value.length >= 12 &&
+    value.length <= 200 &&
+    /[a-z]/.test(value) &&
+    /[A-Z]/.test(value) &&
+    /\d/.test(value) &&
+    /[^A-Za-z0-9]/.test(value);
+}
+
 function cleanText(value, maxLength = 200) {
   if (value === null || value === undefined) return '';
   return String(value).trim().slice(0, maxLength);
@@ -70,6 +80,7 @@ module.exports = {
   normalizeCode,
   isValidPin,
   isValidPassword,
+  isValidPlatformPassword,
   cleanText,
   MAX_LOGO_BYTES,
   normalizeLogoDataUrl

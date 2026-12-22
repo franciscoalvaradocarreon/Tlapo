@@ -292,6 +292,34 @@
           </div>
         </section>
 
+        <section class="card" aria-labelledby="platform-audit-title">
+          <div class="card-head">
+            <div>
+              <h2 id="platform-audit-title">Actividad de plataforma</h2>
+              <p class="card-sub" id="platform-audit-summary">Cargando…</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm" id="refresh-platform-audit" type="button">Actualizar</button>
+            </div>
+          </div>
+          <p class="field-hint">Inicios de sesión, verificación en dos pasos, cambios de cuentas, empresas y canales.</p>
+          <div class="table-wrap platform-table-wrap" id="platform-audit-wrap" hidden>
+            <table class="platform-table">
+              <thead>
+                <tr>
+                  <th scope="col">Fecha</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Acción</th>
+                  <th scope="col">Detalle</th>
+                  <th scope="col">IP</th>
+                </tr>
+              </thead>
+              <tbody id="platform-audit-body"></tbody>
+            </table>
+          </div>
+          <p class="field-hint" id="platform-audit-empty" hidden>Sin actividad reciente.</p>
+        </section>
+
         <p class="field-hint platform-footnote">Cada superadministrador puede crear empresas, configurar canales y administrar otras cuentas de plataforma. Las cuentas se desactivan sin borrar su historial.</p>
       </div>
     </main>
@@ -495,7 +523,7 @@
           <span class="field-label">Contraseña</span>
           <input class="input" id="admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
         </label>
-        <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
+        <p class="field-hint">La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
         <p class="form-error" id="create-admin-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
@@ -559,7 +587,7 @@
           <span class="field-label">Nueva contraseña</span>
           <input class="input" id="reset-admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
         </label>
-        <p class="field-hint">Debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez. Se cerrarán sus sesiones abiertas; si cambias tu propia contraseña, se conserva esta sesión.</p>
+          <p class="field-hint">Debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo. Si la dejas vacía se generará una y se mostrará una sola vez. Se cerrarán sus sesiones abiertas; si cambias tu propia contraseña, se conserva esta sesión.</p>
         <p class="form-error" id="reset-admin-password-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">

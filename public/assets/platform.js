@@ -4,6 +4,16 @@
   var MAX_LOGO_BYTES = 512 * 1024;
   var PRIVACY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+  function isValidPlatformPassword(value) {
+    return typeof value === 'string' &&
+      value.length >= 12 &&
+      value.length <= 200 &&
+      /[a-z]/.test(value) &&
+      /[A-Z]/.test(value) &&
+      /\d/.test(value) &&
+      /[^A-Za-z0-9]/.test(value);
+  }
+
   var state = {
     me: null,
     baseDomain: '',
@@ -20,6 +30,7 @@
     deactivateAdmin: null,
     twoFactorChallenge: null,
     sessions: [],
+    audit: [],
     platformChannels: null,
     editCompanyLogo: null,
     editCompanyLogoDirty: false,
@@ -103,6 +114,7 @@
     state.deactivateAdmin = null;
     state.twoFactorChallenge = null;
     state.sessions = [];
+    state.audit = [];
     state.editCompanyLogo = null;
     state.editCompanyLogoDirty = false;
     state.editCompanyLogoReading = false;
@@ -428,6 +440,80 @@
     }
   }
 
+  var AUDIT_LABELS = {
+    'platform.login': 'Inicio de sesión',
+    'platform.login.failed': 'Inicio de sesión fallido',
+    'platform.login.2fa_challenge': 'Desafío 2FA',
+    'platform.login.2fa_failed': 'Código 2FA rechazado',
+    'platform.logout': 'Cierre de sesión',
+    'platform.logout_all': 'Cierre global de sesiones',
+    'platform_admin.created': 'Superadministrador creado',
+    'platform_admin.updated': 'Superadministrador actualizado',
+    'platform_admin.password_changed': 'Contraseña actualizada',
+    'platform_admin.deactivated': 'Superadministrador desactivado',
+    'platform_admin.reactivated': 'Superadministrador reactivado',
+    'platform_admin.2fa_setup_started': 'Configuración de 2FA iniciada',
+    'platform_admin.2fa_enabled': '2FA activada',
+    'platform_admin.2fa_disabled': '2FA desactivada',
+    'company.created': 'Empresa creada',
+    'company.updated': 'Empresa actualizada',
+    'company.channel.updated': 'Canal de empresa actualizado',
+    'platform.channel.updated': 'Canal de plataforma actualizado'
+  };
+
+  function formatAuditDetails(value) {
+    var text = String(value || '');
+    if (!text) return '—';
+    try {
+      var parsed = JSON.parse(text);
+      text = Object.keys(parsed).map(function (key) {
+        var item = parsed[key];
+        if (item && typeof item === 'object') item = JSON.stringify(item);
+        return key + ': ' + item;
+      }).join(' · ');
+    } catch (_) { /* mantener texto */ }
+    if (text.length > 140) text = text.slice(0, 137) + '…';
+    return text;
+  }
+
+  function renderAuditRow(event) {
+    var action = AUDIT_LABELS[event.action] || event.action || '';
+    return '<tr>' +
+      '<td class="mono">' + esc(formatSecurityDate(event.at)) + '</td>' +
+      '<td><span class="platform-account-name">' + esc(event.actor || 'Sistema') + '</span>' +
+        (event.company ? '<span class="cell-sub">' + esc(event.company) + '</span>' : '') + '</td>' +
+      '<td>' + esc(action) + '</td>' +
+      '<td class="cell-sub">' + esc(formatAuditDetails(event.details)) + '</td>' +
+      '<td class="mono">' + esc(event.ip || '—') + '</td>' +
+    '</tr>';
+  }
+
+  function renderAudit() {
+    var events = state.audit || [];
+    setText('platform-audit-summary', events.length
+      ? events.length + ' evento' + (events.length === 1 ? '' : 's') + ' reciente' + (events.length === 1 ? '' : 's')
+      : 'Sin actividad reciente');
+    $('platform-audit-wrap').hidden = events.length === 0;
+    $('platform-audit-empty').hidden = events.length > 0;
+    $('platform-audit-body').innerHTML = events.map(renderAuditRow).join('');
+  }
+
+  async function loadAudit() {
+    try {
+      var data = await RC.api.get('/api/platform/audit?limit=100');
+      state.audit = Array.isArray(data.events) ? data.events : [];
+      renderAudit();
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        showAuth();
+        return;
+      }
+      state.audit = [];
+      renderAudit();
+      RC.toast(errorMessage(error), 'error');
+    }
+  }
+
   async function openTwoFactorSetup() {
     try {
       var data = await RC.api.post('/api/platform/auth/2fa/setup');
@@ -479,6 +565,7 @@
     if (view === 'admins') {
       await loadAdmins();
       await loadSecurity();
+      await loadAudit();
     }
     else await loadCompanies();
   }
@@ -612,8 +699,8 @@
       setError(errorEl, 'Escribe el usuario.');
       return;
     }
-    if (password && password.length < 10) {
-      setError(errorEl, 'La contraseña debe tener al menos 10 caracteres.');
+    if (password && !isValidPlatformPassword(password)) {
+      setError(errorEl, 'La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo.');
       return;
     }
     var submit = $('create-admin-submit');
@@ -710,8 +797,8 @@
     var admin = state.passwordAdmin;
     if (!admin) return;
     var password = $('reset-admin-password').value;
-    if (password && password.length < 10) {
-      setError(errorEl, 'La contraseña debe tener al menos 10 caracteres.');
+    if (password && !isValidPlatformPassword(password)) {
+      setError(errorEl, 'La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo.');
       return;
     }
     var submit = $('reset-admin-password-submit');
@@ -1463,7 +1550,9 @@
       $('refresh-admins').addEventListener('click', async function () {
         await loadAdmins();
         await loadSecurity();
+        await loadAudit();
       });
+      $('refresh-platform-audit').addEventListener('click', loadAudit);
       $('admins-retry').addEventListener('click', loadAdmins);
       $('two-factor-action').addEventListener('click', function () {
         if (state.me && state.me.twoFactorEnabled) openTwoFactorDisable();
@@ -1501,6 +1590,7 @@
           openRecoveryCodes(data.recoveryCodes || []);
           await loadAdmins();
           await loadSecurity();
+          await loadAudit();
         } catch (error) {
           if (authError(error)) return;
           setError(errorEl, errorMessage(error));
@@ -1527,6 +1617,7 @@
           RC.toast('Autenticación de dos factores desactivada');
           await loadAdmins();
           await loadSecurity();
+          await loadAudit();
         } catch (error) {
           if (authError(error)) return;
           setError(errorEl, errorMessage(error));

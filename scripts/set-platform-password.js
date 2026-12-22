@@ -44,8 +44,8 @@ function parseArgs(argv) {
     console.error('El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo).');
     process.exit(1);
   }
-  if (!validators.isValidPassword(password)) {
-    console.error('La contraseña debe tener al menos 10 caracteres.');
+  if (!validators.isValidPlatformPassword(password)) {
+    console.error('La contraseña debe tener al menos 12 caracteres e incluir mayúscula, minúscula, número y símbolo.');
     process.exit(1);
   }
   if (!process.env.DATABASE_URL) {

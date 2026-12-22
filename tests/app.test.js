@@ -448,7 +448,7 @@ test('empresas: alta, contraseña generada, listado con conteos, edición, baja 
       adminPassword: undefined
     });
     assert.equal(otra.generatedPassword !== null, true);
-    assert.match(otra.generatedPassword, /^[A-Za-z0-9_-]{16,}$/);
+      assert.match(otra.generatedPassword, /^[A-Za-z0-9_!@#$%+-]{16,}$/);
     assert.equal(otra.adminUsername, 'jefe.otra');
     assert.equal(otra.adminPassword, otra.generatedPassword);
     assert.equal(otra.company.timezone, DEFAULT_TZ);
@@ -2158,6 +2158,35 @@ test('plataforma: alta, login en dos pasos, recuperación y cierre global de ses
     response = await admin.post('/api/platform/auth/logout-all');
     assert.equal(response.status, 200);
     response = await admin.get('/api/platform/auth/sessions');
+    assert.equal(response.status, 401);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('plataforma: política de contraseñas y auditoría de accesos', async () => {
+  const ctx = await startApp();
+  try {
+    const current = await loginPlatform(ctx);
+    let response = await current.post('/api/platform/admins', {
+      username: 'debil',
+      password: 'debil12345678'
+    });
+    assert.equal(response.status, 400);
+    response = await current.post('/api/platform/admins', {
+      username: 'fuerte',
+      password: 'FuerteClave-2026!'
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+
+    response = await current.get('/api/platform/audit?limit=20');
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    const actions = response.data.events.map((event) => event.action);
+    assert.ok(actions.includes('platform.login'));
+    assert.ok(actions.includes('platform_admin.created'));
+
+    const anon = ctx.client();
+    response = await anon.get('/api/platform/audit');
     assert.equal(response.status, 401);
   } finally {
     await ctx.close();
