@@ -36,10 +36,11 @@ const MIME = {
   '.pdf': 'application/pdf'
 };
 
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'same-origin',
+  const SECURITY_HEADERS = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'Referrer-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 };
@@ -174,6 +175,14 @@ async function createApplication(options = {}) {
       windowMs: config.authWindowMinutes * 60000,
       max: config.authMaxFailures
     });
+    const attemptLimiter = createLimiter({
+      windowMs: config.authWindowMinutes * 60000,
+      max: Math.max(30, config.authMaxFailures * 6)
+    });
+    const accountLimiter = createLimiter({
+      windowMs: config.authWindowMinutes * 60000,
+      max: Math.max(10, config.authMaxFailures * 2)
+    });
     const companyCache = new Map();
     const telegramPollers = new Map();
     let platformTelegramPoller = null;
@@ -184,6 +193,22 @@ async function createApplication(options = {}) {
       platformHosts.add('localhost');
       platformHosts.add('127.0.0.1');
       platformHosts.add('::1');
+    }
+
+    function beginAuthAttempt(ip, accountKey) {
+      const ipKey = 'auth-ip|' + ip;
+      if (!attemptLimiter.tryAcquire(ipKey)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      if (!accountLimiter.tryAcquire('auth-account|' + accountKey)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+    }
+
+    function clearAuthAttempt(ip, accountKey, failureKey) {
+      limiter.clear(failureKey);
+      attemptLimiter.clear('auth-ip|' + ip);
+      accountLimiter.clear('auth-account|' + accountKey);
     }
 
     function currentMs() {
@@ -712,10 +737,11 @@ async function createApplication(options = {}) {
       if (limiter.isBlocked(key)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
       }
+      beginAuthAttempt(ip, 'employee|' + company.slug + '|' + code);
       const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND code = ?').get(company.id, code);
       let valid = false;
-      if (employee && employee.active) valid = auth.verifySecret(pin, employee.pin_hash);
-      else auth.verifyDummy(pin);
+      if (employee && employee.active) valid = await auth.verifySecretAsync(pin, employee.pin_hash);
+      else await auth.verifyDummyAsync(pin);
       if (!valid) {
         limiter.recordFailure(key);
         await domain.writeAudit(db, {
@@ -730,7 +756,7 @@ async function createApplication(options = {}) {
         });
         throw new HttpError(401, 'invalid_credentials', 'Código o PIN incorrectos');
       }
-      limiter.clear(key);
+      clearAuthAttempt(ip, 'employee|' + company.slug + '|' + code, key);
       const ttlMs = config.sessionEmployeeDays * 86400000;
       const token = await auth.createSession(db, {
         userType: 'employee',
@@ -766,10 +792,11 @@ async function createApplication(options = {}) {
       if (limiter.isBlocked(key)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
       }
+      beginAuthAttempt(ip, 'admin|' + company.slug + '|' + username.toLowerCase());
       const admin = await db.prepare('SELECT * FROM admins WHERE company_id = ? AND username = ?').get(company.id, username);
       let valid = false;
-      if (admin) valid = auth.verifySecret(password, admin.password_hash);
-      else auth.verifyDummy(password);
+      if (admin) valid = await auth.verifySecretAsync(password, admin.password_hash);
+      else await auth.verifyDummyAsync(password);
       if (!valid) {
         limiter.recordFailure(key);
         await domain.writeAudit(db, {
@@ -784,7 +811,7 @@ async function createApplication(options = {}) {
         });
         throw new HttpError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
       }
-      limiter.clear(key);
+      clearAuthAttempt(ip, 'admin|' + company.slug + '|' + username.toLowerCase(), key);
       const ttlMs = config.sessionAdminHours * 3600000;
       const token = await auth.createSession(db, {
         userType: 'admin',
@@ -1048,16 +1075,30 @@ async function createApplication(options = {}) {
 
     async function employeeChangePin(req, body) {
       const company = req.company;
-      const { employee } = await requireEmployee(req);
+      const employeeCtx = await requireEmployee(req);
+      const { employee } = employeeCtx;
       const currentPin = typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
       const newPin = typeof body.newPin === 'string' ? body.newPin.trim() : '';
       if (!validators.isValidPin(currentPin) || !validators.isValidPin(newPin)) {
         throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
       }
-      if (!auth.verifySecret(currentPin, employee.pin_hash)) {
+      const ip = clientIp(req);
+      const key = 'pinchange|' + company.slug + '|' + employee.id + '|' + ip;
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      if (!(await auth.verifySecretAsync(currentPin, employee.pin_hash))) {
+        limiter.recordFailure(key);
         throw new HttpError(401, 'invalid_credentials', 'El PIN actual no es correcto');
       }
+      limiter.clear(key);
       await db.prepare('UPDATE employees SET pin_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(newPin), company.id, employee.id);
+      await auth.destroySessionsForUser(db, {
+        companyId: company.id,
+        userType: 'employee',
+        userId: employee.id,
+        exceptTokenHash: employeeCtx.session.token_hash
+      });
       await domain.writeAudit(db, {
         companyId: company.id,
         actorType: 'employee',
@@ -1067,7 +1108,7 @@ async function createApplication(options = {}) {
         entity: 'employee',
         entityId: employee.id,
         details: { selfService: true },
-        ip: clientIp(req),
+        ip,
         at: currentMs()
       });
       return { status: 200, body: { ok: true } };
@@ -1098,10 +1139,11 @@ async function createApplication(options = {}) {
       if (limiter.isBlocked(key)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
       }
+      beginAuthAttempt(ip, 'employee|' + company.slug + '|' + code);
       const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND code = ?').get(company.id, code);
       let valid = false;
-      if (employee && employee.active) valid = auth.verifySecret(pin, employee.pin_hash);
-      else auth.verifyDummy(pin);
+      if (employee && employee.active) valid = await auth.verifySecretAsync(pin, employee.pin_hash);
+      else await auth.verifyDummyAsync(pin);
       if (!valid) {
         limiter.recordFailure(key);
         await domain.writeAudit(db, {
@@ -1116,7 +1158,7 @@ async function createApplication(options = {}) {
         });
         throw new HttpError(401, 'invalid_credentials', 'Código o PIN incorrectos');
       }
-      limiter.clear(key);
+      clearAuthAttempt(ip, 'employee|' + company.slug + '|' + code, key);
       const nowMs = currentMs();
       const result = await domain.registerPunch(db, {
         companyId: company.id,
@@ -1419,8 +1461,10 @@ async function createApplication(options = {}) {
         if (!validators.isValidPin(pin)) throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
         updates.push('pin_hash = ?'); paramsList.push(auth.hashSecret(pin)); auditChanges.pinReset = true;
       }
+      let activeChanged = false;
       if (Object.prototype.hasOwnProperty.call(body, 'active')) {
         if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        activeChanged = body.active !== !!row.active;
         updates.push('active = ?'); paramsList.push(body.active ? 1 : 0);
         if (body.active && !row.active) {
           updates.push('deactivated_at = ?'); paramsList.push(null);
@@ -1434,6 +1478,14 @@ async function createApplication(options = {}) {
 
       paramsList.push(company.id, id);
       await db.prepare('UPDATE employees SET ' + updates.join(', ') + ' WHERE company_id = ? AND id = ?').run(...paramsList);
+      if (auditChanges.pinReset || activeChanged) {
+        await auth.destroySessionsForUser(db, {
+          companyId: company.id,
+          userType: 'employee',
+          userId: id
+        });
+        auditChanges.sessionsRevoked = true;
+      }
       await domain.writeAudit(db, {
         companyId: company.id,
         actorType: 'admin',
@@ -1535,9 +1587,16 @@ async function createApplication(options = {}) {
       const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
       const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
       const existing = await db.prepare('SELECT password_hash FROM admins WHERE company_id = ? AND id = ?').get(company.id, adminCtx.admin.id);
-      if (!existing || !auth.verifySecret(currentPassword, existing.password_hash)) {
+      const ip = clientIp(req);
+      const key = 'passchange|' + company.slug + '|' + adminCtx.admin.id + '|' + ip;
+      if (limiter.isBlocked(key)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      if (!existing || !(await auth.verifySecretAsync(currentPassword, existing.password_hash))) {
+        limiter.recordFailure(key);
         throw new HttpError(401, 'invalid_credentials', 'La contraseña actual no es correcta');
       }
+      limiter.clear(key);
       if (!validators.isValidPassword(newPassword)) {
         throw new HttpError(400, 'invalid', 'La nueva contraseña debe tener al menos 10 caracteres');
       }
@@ -1545,6 +1604,12 @@ async function createApplication(options = {}) {
         throw new HttpError(400, 'invalid', 'La nueva contraseña debe ser diferente');
       }
       await db.prepare('UPDATE admins SET password_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(newPassword), company.id, adminCtx.admin.id);
+      await auth.destroySessionsForUser(db, {
+        companyId: company.id,
+        userType: 'admin',
+        userId: adminCtx.admin.id,
+        exceptTokenHash: adminCtx.session.token_hash
+      });
       await domain.writeAudit(db, {
         companyId: company.id,
         actorType: 'admin',
@@ -1553,7 +1618,7 @@ async function createApplication(options = {}) {
         action: 'admin.password_changed',
         entity: 'admin',
         entityId: adminCtx.admin.id,
-        ip: clientIp(req),
+        ip,
         at: currentMs()
       });
       return { status: 200, body: { ok: true } };
@@ -1876,10 +1941,11 @@ async function createApplication(options = {}) {
       if (limiter.isBlocked(key)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
       }
+      beginAuthAttempt(ip, 'platform|' + username.toLowerCase());
       const admin = await db.prepare('SELECT * FROM platform_admins WHERE username = ?').get(username);
       let valid = false;
-      if (admin) valid = auth.verifySecret(password, admin.password_hash);
-      else auth.verifyDummy(password);
+      if (admin) valid = await auth.verifySecretAsync(password, admin.password_hash);
+      else await auth.verifyDummyAsync(password);
       if (!valid || (admin && !admin.active)) {
         limiter.recordFailure(key);
         await writePlatformAudit({
@@ -1891,7 +1957,7 @@ async function createApplication(options = {}) {
         });
         throw new HttpError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
       }
-      limiter.clear(key);
+      clearAuthAttempt(ip, 'platform|' + username.toLowerCase(), key);
       const ttlMs = config.sessionPlatformHours * 3600000;
       const token = await auth.createPlatformSession(db, {
         userId: admin.id,
@@ -2275,6 +2341,7 @@ async function createApplication(options = {}) {
       const values = [];
       const changes = {};
       let needsPollerRestart = false;
+      let activeChanged = false;
 
       if (Object.prototype.hasOwnProperty.call(body, 'name')) {
         const name = textField(body.name, 'El nombre de la empresa', { max: 100 });
@@ -2282,6 +2349,7 @@ async function createApplication(options = {}) {
       }
       if (Object.prototype.hasOwnProperty.call(body, 'active')) {
         if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        activeChanged = body.active !== !!row.active;
         updates.push('active = ?'); values.push(body.active ? 1 : 0); changes.active = body.active;
         needsPollerRestart = true;
       }
@@ -2333,6 +2401,10 @@ async function createApplication(options = {}) {
       updates.push('updated_at = ?');
       values.push(currentMs(), id);
       await db.prepare('UPDATE companies SET ' + updates.join(', ') + ' WHERE id = ?').run(...values);
+      if (activeChanged) {
+        await auth.destroyCompanySessions(db, id);
+        changes.sessionsRevoked = true;
+      }
       invalidateCompanyCache();
       await writePlatformAudit({
         actorId: platformCtx.admin.id,
@@ -2608,14 +2680,23 @@ async function createApplication(options = {}) {
         res.end('Acceso denegado');
         return;
       }
-      if (!path.extname(filePath)) {
-        const htmlPath = filePath + '.html';
-        try {
-          await fsp.access(htmlPath, fs.constants.R_OK);
-          filePath = htmlPath;
-        } catch (_) { /* mantener */ }
-      }
-      let data;
+        if (!path.extname(filePath)) {
+          const htmlPath = filePath + '.html';
+          try {
+            await fsp.access(htmlPath, fs.constants.R_OK);
+            filePath = htmlPath;
+          } catch (_) { /* mantener */ }
+        }
+        if (req.company) {
+          const relativeFile = path.relative(publicDir, filePath).split(path.sep).join('/');
+          if (relativeFile === 'platform.html' || relativeFile.startsWith('assets/platform')) {
+            res.statusCode = 404;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end('No encontrado');
+            return;
+          }
+        }
+        let data;
       try {
         data = await fsp.readFile(filePath);
       } catch (error) {
@@ -2784,6 +2865,8 @@ async function createApplication(options = {}) {
       auth.cleanupSessions(db).catch((error) => console.error('[sessions] error de limpieza:', error.message));
       channelLinking.cleanupExpiredTokens(db).catch((error) => console.error('[canales] error de limpieza de códigos:', error.message));
       limiter.prune(Date.now());
+      attemptLimiter.prune(Date.now());
+      accountLimiter.prune(Date.now());
     }, 3600000);
     if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 

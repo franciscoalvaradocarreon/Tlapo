@@ -460,7 +460,7 @@ test('empresas: alta, contraseña generada, listado con conteos, edición, baja 
     assert.equal(response.data.company.slug, 'otra');
 
     // Listado con conteos: demo tiene un empleado y una marca.
-    const adminDemo = await loginCompanyAdmin(ctx, demo);
+    let adminDemo = await loginCompanyAdmin(ctx, demo);
     const employee = await createEmployee(adminDemo);
     const staff = await loginEmployee(ctx, 'demo');
     response = await staff.post('/api/me/punch', {});
@@ -502,6 +502,9 @@ test('empresas: alta, contraseña generada, listado con conteos, edición, baja 
     response = await platform.patch('/api/platform/companies/' + demo.company.id, { active: true });
     assert.equal(response.status, 200);
     assert.equal(response.data.company.active, true);
+    response = await adminDemo.get('/api/admin/employees');
+    assert.equal(response.status, 401);
+    adminDemo = await loginCompanyAdmin(ctx, demo);
     response = await adminDemo.get('/api/auth/me');
     assert.equal(response.status, 200);
     assert.equal(response.data.company.slug, 'demo');
@@ -848,6 +851,9 @@ test('empresa: empleados, checadas, PIN, duplicados y sesiones aisladas entre em
     assert.equal(response.status, 200);
     assert.equal(response.data.employee.active, true);
     assert.equal(response.data.employee.deactivatedAt, null);
+
+    response = await staff.get('/api/me/overview');
+    assert.equal(response.status, 401);
 
     const staff2 = await loginEmployee(ctx, 'alfa', '101', '5678');
     response = await staff2.post('/api/me/pin', { currentPin: '5678', newPin: '4321' });
@@ -1902,6 +1908,7 @@ test('CSRF, salud, tiempo, estáticas y protección de roles', async () => {
     response = await platform.get('/');
     assert.equal(response.status, 200);
     assert.match(response.headers['content-type'], /text\/html/);
+    assert.equal(response.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
     assert.match(response.text, /Tlapo · Plataforma/);
     response = await platform.get('/platform.html');
     assert.equal(response.status, 200);
@@ -1928,7 +1935,13 @@ test('CSRF, salud, tiempo, estáticas y protección de roles', async () => {
     response = await anon.get('/platform.html');
     assert.equal(response.status, 404);
     assert.match(response.text, /No encontrado/);
+    response = await anon.get('/platform%2Ehtml');
+    assert.equal(response.status, 404);
+    response = await anon.get('/platform');
+    assert.equal(response.status, 404);
     response = await anon.get('/assets/platform.js');
+    assert.equal(response.status, 404);
+    response = await anon.get('/assets/%70latform.js');
     assert.equal(response.status, 404);
     response = await anon.get('/assets/app.css');
     assert.equal(response.status, 200);
@@ -2024,6 +2037,50 @@ test('empresas: datos variables del aviso de privacidad', async () => {
     assert.doesNotMatch(response.text, /Tel\. 55 5555 5555/);
     assert.match(response.text, /privacidad@privacidad\.mx/);
     assert.doesNotMatch(response.text, /\[correo o medio de contacto\]/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('sesiones: revocación por PIN, contraseña y cambio propio', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    const created = await createCompany(platform, {
+      slug: 'sesiones-demo',
+      name: 'Sesiones Demo'
+    });
+    const admin = await loginCompanyAdmin(ctx, created);
+    const admin2 = await loginCompanyAdmin(ctx, created);
+    const employee = await createEmployee(admin);
+    const staff = await loginEmployee(ctx, 'sesiones-demo', employee.code, '1234');
+    const staff2 = await loginEmployee(ctx, 'sesiones-demo', employee.code, '1234');
+
+    let response = await admin.patch('/api/admin/employees/' + employee.id, { pin: '5678' });
+    assert.equal(response.status, 200);
+    response = await staff.get('/api/me/overview');
+    assert.equal(response.status, 401);
+    response = await staff2.get('/api/me/overview');
+    assert.equal(response.status, 401);
+
+    const staff3 = await loginEmployee(ctx, 'sesiones-demo', employee.code, '5678');
+    const staff4 = await loginEmployee(ctx, 'sesiones-demo', employee.code, '5678');
+    response = await staff3.post('/api/me/pin', { currentPin: '5678', newPin: '4321' });
+    assert.equal(response.status, 200);
+    response = await staff3.get('/api/me/overview');
+    assert.equal(response.status, 200);
+    response = await staff4.get('/api/me/overview');
+    assert.equal(response.status, 401);
+
+    response = await admin.post('/api/admin/password', {
+      currentPassword: created.adminPassword,
+      newPassword: 'OtraClaveAdmin2026!'
+    });
+    assert.equal(response.status, 200);
+    response = await admin.get('/api/admin/employees');
+    assert.equal(response.status, 200);
+    response = await admin2.get('/api/admin/employees');
+    assert.equal(response.status, 401);
   } finally {
     await ctx.close();
   }

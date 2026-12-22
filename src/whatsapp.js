@@ -264,7 +264,7 @@ async function sendWhatsappMessage(whatsapp, to, text) {
     return whatsapp.send(to, text);
   }
   if (whatsapp.dryRun || !whatsapp.accessToken || !whatsapp.phoneNumberId) {
-    console.log('[whatsapp] (sin envío real) a ' + to + ': ' + text);
+    console.log('[whatsapp] (sin envío real) respuesta omitida (' + String(text || '').length + ' caracteres)');
     return { ok: true, dryRun: true };
   }
   const url = 'https://graph.facebook.com/' + whatsapp.apiVersion + '/' + whatsapp.phoneNumberId + '/messages';

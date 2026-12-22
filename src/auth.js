@@ -31,10 +31,40 @@ function verifySecret(secret, stored) {
   }
 }
 
+function deriveSecretAsync(secret, salt, keyLength, N, r, p) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(secret), salt, keyLength, { N, r, p }, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived);
+    });
+  });
+}
+
+async function verifySecretAsync(secret, stored) {
+  try {
+    const parts = String(stored).split('$');
+    if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+    const N = Number(parts[1]);
+    const r = Number(parts[2]);
+    const p = Number(parts[3]);
+    const salt = Buffer.from(parts[4], 'base64');
+    const expected = Buffer.from(parts[5], 'base64');
+    const derived = await deriveSecretAsync(secret, salt, expected.length, N, r, p);
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch (_) {
+    return false;
+  }
+}
+
 const DUMMY_HASH = hashSecret('reloj-checador-dummy-secret');
 
 function verifyDummy(secret) {
   verifySecret(secret, DUMMY_HASH);
+  return false;
+}
+
+async function verifyDummyAsync(secret) {
+  await verifySecretAsync(secret, DUMMY_HASH);
   return false;
 }
 
@@ -115,6 +145,24 @@ async function destroyPlatformSessionsForUser(db, userId, exceptTokenHash) {
   }
 }
 
+async function destroySessionsForUser(db, { companyId, userType, userId, exceptTokenHash }) {
+  if (!companyId || !userType || !userId) return;
+  if (exceptTokenHash) {
+    await db.prepare(
+      'DELETE FROM sessions WHERE company_id = ? AND user_type = ? AND user_id = ? AND token_hash <> ?'
+    ).run(companyId, userType, userId, exceptTokenHash);
+  } else {
+    await db.prepare(
+      'DELETE FROM sessions WHERE company_id = ? AND user_type = ? AND user_id = ?'
+    ).run(companyId, userType, userId);
+  }
+}
+
+async function destroyCompanySessions(db, companyId) {
+  if (!companyId) return;
+  await db.prepare('DELETE FROM sessions WHERE company_id = ?').run(companyId);
+}
+
 function parseCookies(header) {
   const out = {};
   if (!header) return out;
@@ -143,6 +191,8 @@ module.exports = {
   hashSecret,
   verifySecret,
   verifyDummy,
+  verifySecretAsync,
+  verifyDummyAsync,
   hashToken,
   sha256Hex,
   randomToken,
@@ -154,6 +204,8 @@ module.exports = {
   findPlatformSession,
   destroyPlatformSession,
   destroyPlatformSessionsForUser,
+  destroySessionsForUser,
+  destroyCompanySessions,
   parseCookies,
   serializeCookie
 };

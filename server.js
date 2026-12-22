@@ -25,7 +25,7 @@ async function main() {
       console.log('Administrador de plataforma creado');
       console.log('  Usuario:    ' + app.bootstrap.username);
       if (app.bootstrap.generated) {
-        console.log('  Contraseña: ' + app.bootstrap.password + '  (cópiala ahora; no se vuelve a mostrar)');
+        console.log('  Contraseña: no se imprime en logs; define PLATFORM_ADMIN_PASSWORD o usa npm run set-platform-password');
       } else {
         console.log('  Contraseña: la definida en PLATFORM_ADMIN_PASSWORD');
       }

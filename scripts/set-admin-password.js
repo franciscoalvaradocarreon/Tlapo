@@ -69,6 +69,11 @@ function parseArgs(argv) {
     const existing = await db.prepare('SELECT id FROM admins WHERE company_id = ? AND username = ?').get(company.id, username);
     if (existing) {
       await db.prepare('UPDATE admins SET password_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(password), company.id, existing.id);
+      await auth.destroySessionsForUser(db, {
+        companyId: company.id,
+        userType: 'admin',
+        userId: existing.id
+      });
       console.log('Contraseña actualizada para "' + username + '" en la empresa "' + company.name + '".');
     } else {
       await db.prepare('INSERT INTO admins (company_id, username, password_hash, created_at) VALUES (?,?,?,?)').run(

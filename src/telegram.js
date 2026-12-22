@@ -400,7 +400,7 @@ async function sendTelegramReply(config, replyItem) {
     });
   }
   if (config.dryRun || !config.token) {
-    console.log('[telegram] (sin envío real) a ' + replyItem.chatId + ': ' + replyItem.text);
+    console.log('[telegram] (sin envío real) respuesta omitida (' + String(replyItem.text || '').length + ' caracteres)');
     return { ok: true, dryRun: true };
   }
   const payload = {
