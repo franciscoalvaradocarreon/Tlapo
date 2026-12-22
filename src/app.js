@@ -3138,7 +3138,10 @@ async function createApplication(options = {}) {
           if (!match) continue;
           matched = true;
           ctx.params = match.groups || {};
-          const outcome = await route.handler(ctx);
+          const outcome = await db.runWithContext(
+            req.isPlatform ? { platform: true } : { platform: false, companyId: req.company ? req.company.id : null },
+            () => route.handler(ctx)
+          );
           if (outcome) sendJson(res, outcome.status || 200, outcome.body, outcome.headers);
           break;
         }

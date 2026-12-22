@@ -184,7 +184,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 - `platform_admins`, `platform_sessions`, `platform_audit` son independientes de las empresas.
 - `company_channels` guarda `enabled`, `mode` y la configuración cifrada por empresa. El secreto cifrado incluye `company_id` y canal como datos autenticados, de modo que no se puede trasplantar entre empresas.
 - Las claves foráneas compuestas de `punches`, `acceptances` y `telegram_links` impeden referencias cruzadas entre empresas.
-- La aplicación no usa Row-Level Security todavía: el aislamiento se hace con `company_id` en cada consulta y con sesiones ligadas a la empresa, y está cubierto por la suite de pruebas. Para producción con muchos clientes o requisitos más estrictos, conviene añadir RLS como defensa adicional.
+- La aplicación usa Row-Level Security en todas las tablas con `company_id`. Cada request de empresa fija `app.company_id` dentro de una transacción corta; las rutas de plataforma y los procesos de fondo usan `app.is_platform=on`. Las políticas se aplican también al rol dueño de las tablas (`FORCE ROW LEVEL SECURITY`), por lo que el rol de la aplicación no debe ser superusuario ni tener `BYPASSRLS`. El filtro por `company_id` en las consultas y las sesiones ligadas a la empresa se conservan como primera línea de defensa. La suite incluye un rol de prueba no privilegiado que verifica lectura y escritura cruzada.
 
 ## Operación y seguridad
 

@@ -1,11 +1,47 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { Pool, types } = require('pg');
 
 // Los IDs y las marcas de tiempo se guardan como BIGINT (milisegundos epoch).
 // Convertimos int8 y numeric a Number; los valores del dominio caben en 2^53.
 types.setTypeParser(20, (value) => Number(value));
 types.setTypeParser(1700, (value) => Number(value));
+
+const RLS_TABLES = [
+  'acceptances',
+  'admins',
+  'audit_log',
+  'channel_link_tokens',
+  'channel_links',
+  'company_channels',
+  'employees',
+  'platform_audit',
+  'punches',
+  'sessions',
+  'settings',
+  'sites',
+  'telegram_links',
+  'telegram_locations',
+  'telegram_messages',
+  'whatsapp_locations',
+  'whatsapp_messages'
+];
+
+const RLS_SQL = RLS_TABLES.map((table) => `
+ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS company_isolation ON ${table};
+CREATE POLICY company_isolation ON ${table}
+  USING (
+    current_setting('app.is_platform', true) = 'on'
+    OR company_id = NULLIF(current_setting('app.company_id', true), '')::bigint
+  )
+  WITH CHECK (
+    current_setting('app.is_platform', true) = 'on'
+    OR company_id = NULLIF(current_setting('app.company_id', true), '')::bigint
+  );
+`).join('');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS platform_admins (
@@ -317,6 +353,8 @@ CREATE INDEX IF NOT EXISTS idx_channel_links_employee
 ALTER TABLE company_channels
   ADD COLUMN IF NOT EXISTS credential_source TEXT NOT NULL DEFAULT 'company'
   CHECK (credential_source IN ('company', 'platform'));
+
+${RLS_SQL}
 `;
 
 /**
@@ -365,9 +403,9 @@ function normalizeParams(args) {
   return args;
 }
 
-function makeAccess(client) {
+function makeAccess(queryRunner, execRunner) {
   function query(sql, params) {
-    return client.query(sqlToPg(sql), Array.isArray(params) ? params : (params === undefined || params === null ? [] : [params]));
+    return queryRunner(sqlToPg(sql), Array.isArray(params) ? params : (params === undefined || params === null ? [] : [params]));
   }
 
   function get(sql, params) {
@@ -404,9 +442,26 @@ function makeAccess(client) {
       };
     },
     async exec(sql) {
-      return client.query(sql);
+      if (execRunner) return execRunner(sql);
+      return queryRunner(sql, []);
     }
   };
+}
+
+function normalizeRlsContext(context) {
+  if (context && context.platform === true) return { platform: true, companyId: null };
+  const companyId = context ? Number(context.companyId) : NaN;
+  if (Number.isSafeInteger(companyId) && companyId > 0) {
+    return { platform: false, companyId };
+  }
+  throw new Error('Contexto RLS inválido: se requiere companyId o platform');
+}
+
+async function setRlsContext(client, context) {
+  await client.query(
+    "SELECT set_config('app.is_platform', $1, true), set_config('app.company_id', $2, true)",
+    [context.platform ? 'on' : 'off', context.platform ? '' : String(context.companyId)]
+  );
 }
 
 function createDatabase(options = {}) {
@@ -421,20 +476,49 @@ function createDatabase(options = {}) {
   };
   if (schema) poolConfig.options = '-c search_path="' + String(schema).replace(/"/g, '""') + '"';
   const pool = new Pool(poolConfig);
+  const requestContext = new AsyncLocalStorage();
   pool.on('error', (error) => {
     console.error('[db] error inesperado del pool:', error.message);
   });
 
-  const db = makeAccess(pool);
-  db.pool = pool;
-  db.schema = schema;
-  db.connectionString = connectionString;
-
-  db.tx = async function withTransaction(fn) {
+  async function runScopedQuery(sql, params) {
+    const context = requestContext.getStore() || { platform: true, companyId: null };
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const txdb = Object.assign(makeAccess(client), { tx: db.tx });
+      await setRlsContext(client, context);
+      const result = await client.query(sql, params);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  const db = makeAccess(runScopedQuery, (sql) => runScopedQuery(sql, []));
+  db.pool = pool;
+  db.schema = schema;
+  db.connectionString = connectionString;
+  db.runWithContext = function runWithContext(context, fn) {
+    return requestContext.run(normalizeRlsContext(context), fn);
+  };
+
+  db.tx = async function withTransaction(fn) {
+    const context = requestContext.getStore() || { platform: true, companyId: null };
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await setRlsContext(client, context);
+      const txdb = Object.assign(
+        makeAccess(
+          (sql, params) => client.query(sql, params),
+          (sql) => client.query(sql)
+        ),
+        { tx: db.tx }
+      );
       const result = await fn(txdb);
       await client.query('COMMIT');
       return result;

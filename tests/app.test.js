@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 
 const time = require('../src/time');
 const totp = require('../src/totp');
@@ -2189,6 +2190,110 @@ test('plataforma: política de contraseñas y auditoría de accesos', async () =
     response = await anon.get('/api/platform/audit');
     assert.equal(response.status, 401);
   } finally {
+    await ctx.close();
+  }
+});
+
+test('RLS: aislamiento por company_id y contexto de plataforma', async () => {
+  const ctx = await startApp();
+  const probe = 'tlapo_rls_probe_' + crypto.randomBytes(5).toString('hex');
+  let roleCreated = false;
+  try {
+    const platform = await loginPlatform(ctx);
+    const first = await createCompany(platform, {
+      name: 'RLS Uno',
+      slug: 'rls-uno',
+      adminUsername: 'rlsadmin1',
+      adminPassword: 'RlsAdmin-2026!',
+      legalName: 'RLS Uno, S.A. de C.V.',
+      legalAddress: 'Calle Uno 1, Ciudad de México',
+      privacyContactName: 'Privacidad RLS Uno',
+      privacyEmail: 'privacidad@rls-uno.mx',
+      arcoContact: 'privacidad@rls-uno.mx'
+    });
+    const second = await createCompany(platform, {
+      name: 'RLS Dos',
+      slug: 'rls-dos',
+      adminUsername: 'rlsadmin2',
+      adminPassword: 'RlsAdmin-2026!',
+      legalName: 'RLS Dos, S.A. de C.V.',
+      legalAddress: 'Calle Dos 2, Ciudad de México',
+      privacyContactName: 'Privacidad RLS Dos',
+      privacyEmail: 'privacidad@rls-dos.mx',
+      arcoContact: 'privacidad@rls-dos.mx'
+    });
+
+    const context = await ctx.app.db.runWithContext(
+      { platform: false, companyId: first.company.id },
+      () => ctx.app.db.prepare(
+        "SELECT current_setting('app.company_id', true) AS company_id, current_setting('app.is_platform', true) AS is_platform"
+      ).get()
+    );
+    assert.equal(context.company_id, String(first.company.id));
+    assert.equal(context.is_platform, 'off');
+
+    await ctx.app.db.prepare(
+      'CREATE ROLE "' + probe + '" NOLOGIN NOSUPERUSER NOBYPASSRLS'
+    ).run();
+    roleCreated = true;
+    await ctx.app.db.prepare('GRANT USAGE ON SCHEMA "' + ctx.schema + '" TO "' + probe + '"').run();
+    await ctx.app.db.prepare('GRANT SELECT ON ALL TABLES IN SCHEMA "' + ctx.schema + '" TO "' + probe + '"').run();
+    await ctx.app.db.prepare('GRANT INSERT ON settings TO "' + probe + '"').run();
+
+    const tableChecks = await ctx.app.db.prepare(
+      "SELECT COUNT(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relrowsecurity AND c.relforcerowsecurity"
+    ).get(ctx.schema);
+    assert.equal(tableChecks.n, 17);
+    const policyChecks = await ctx.app.db.prepare(
+      'SELECT COUNT(*)::int AS n FROM pg_policies WHERE schemaname = ? AND policyname = ?'
+    ).get(ctx.schema, 'company_isolation');
+    assert.equal(policyChecks.n, 17);
+
+    const client = await ctx.app.db.pool.connect();
+    try {
+      await client.query('SET ROLE "' + probe + '"');
+      const withoutContext = await client.query('SELECT COUNT(*)::int AS n FROM admins');
+      assert.equal(withoutContext.rows[0].n, 0);
+
+      await client.query('BEGIN');
+      await client.query(
+        "SELECT set_config('app.is_platform', 'off', true), set_config('app.company_id', $1, true)",
+        [String(first.company.id)]
+      );
+      const ownRows = await client.query('SELECT DISTINCT company_id::text AS company_id FROM admins');
+      assert.deepEqual(ownRows.rows.map((row) => row.company_id), [String(first.company.id)]);
+      await client.query('COMMIT');
+
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.is_platform', 'on', true)");
+      const platformRows = await client.query('SELECT COUNT(*)::int AS n FROM admins');
+      assert.equal(platformRows.rows[0].n, 2);
+      await client.query('COMMIT');
+
+      await client.query('BEGIN');
+      await client.query(
+        "SELECT set_config('app.is_platform', 'off', true), set_config('app.company_id', $1, true)",
+        [String(first.company.id)]
+      );
+      await assert.rejects(
+        client.query(
+          'INSERT INTO settings (company_id, key, value) VALUES ($1, $2, $3)',
+          [String(second.company.id), 'rls_probe', 'x']
+        ),
+        (error) => error.code === '42501'
+      );
+      await client.query('ROLLBACK');
+    } finally {
+      try { await client.query('RESET ROLE'); } catch (_) { /* ignore */ }
+      client.release();
+    }
+  } finally {
+    if (roleCreated) {
+      try {
+        await ctx.app.db.prepare('DROP OWNED BY "' + probe + '"').run();
+        await ctx.app.db.prepare('DROP ROLE "' + probe + '"').run();
+      } catch (_) { /* la limpieza no debe ocultar el resultado */ }
+    }
     await ctx.close();
   }
 });
