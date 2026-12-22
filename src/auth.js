@@ -109,6 +109,7 @@ async function cleanupSessions(db) {
   const now = Date.now();
   await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   await db.prepare('DELETE FROM platform_sessions WHERE expires_at <= ?').run(now);
+  await db.prepare('DELETE FROM platform_login_challenges WHERE expires_at <= ?').run(now);
 }
 
 async function createPlatformSession(db, { userId, ttlMs, ip, userAgent }) {
@@ -134,6 +135,44 @@ async function findPlatformSession(db, token) {
 async function destroyPlatformSession(db, token) {
   if (!token) return;
   await db.prepare('DELETE FROM platform_sessions WHERE token_hash = ?').run(hashToken(token));
+}
+
+async function createPlatformLoginChallenge(db, { userId, ttlMs, ip, userAgent }) {
+  const token = randomToken(32);
+  const now = Date.now();
+  const expiresAt = now + (ttlMs || 5 * 60000);
+  await db.prepare(
+    'INSERT INTO platform_login_challenges (token_hash, user_id, created_at, expires_at, ip, user_agent) VALUES (?,?,?,?,?,?)'
+  ).run(hashToken(token), userId, now, expiresAt, ip || null, userAgent || null);
+  return { token, expiresAt };
+}
+
+async function findPlatformLoginChallenge(db, token) {
+  if (!token) return null;
+  const row = await db.prepare('SELECT * FROM platform_login_challenges WHERE token_hash = ?').get(hashToken(token));
+  if (!row) return null;
+  if (row.expires_at <= Date.now()) {
+    await db.prepare('DELETE FROM platform_login_challenges WHERE token_hash = ?').run(row.token_hash);
+    return null;
+  }
+  return row;
+}
+
+async function destroyPlatformLoginChallenge(db, token) {
+  if (!token) return;
+  await db.prepare('DELETE FROM platform_login_challenges WHERE token_hash = ?').run(hashToken(token));
+}
+
+async function incrementPlatformLoginChallengeAttempts(db, tokenHash) {
+  const result = await db.prepare(
+    'UPDATE platform_login_challenges SET attempts = attempts + 1 WHERE token_hash = ? RETURNING attempts'
+  ).run(tokenHash);
+  return result.rows && result.rows[0] ? Number(result.rows[0].attempts) : 0;
+}
+
+async function destroyPlatformLoginChallengesForUser(db, userId) {
+  if (!userId) return;
+  await db.prepare('DELETE FROM platform_login_challenges WHERE user_id = ?').run(userId);
 }
 
 async function destroyPlatformSessionsForUser(db, userId, exceptTokenHash) {
@@ -203,6 +242,11 @@ module.exports = {
   createPlatformSession,
   findPlatformSession,
   destroyPlatformSession,
+  createPlatformLoginChallenge,
+  findPlatformLoginChallenge,
+  destroyPlatformLoginChallenge,
+  incrementPlatformLoginChallengeAttempts,
+  destroyPlatformLoginChallengesForUser,
   destroyPlatformSessionsForUser,
   destroySessionsForUser,
   destroyCompanySessions,

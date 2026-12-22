@@ -17,7 +17,13 @@ const telegram = require('./telegram');
 const channels = require('./channels');
 const channelLinking = require('./channel_linking');
 const sharedChannels = require('./shared_channels');
+const secrets = require('./secrets');
+const totp = require('./totp');
 const { createLimiter } = require('./rateLimit');
+
+const PLATFORM_LOGIN_CHALLENGE_TTL_MS = 5 * 60000;
+const PLATFORM_LOGIN_CHALLENGE_MAX_ATTEMPTS = 5;
+const PLATFORM_RECOVERY_CODE_COUNT = 8;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -292,7 +298,7 @@ async function createApplication(options = {}) {
       const token = cookies.rc_platform;
       const session = await auth.findPlatformSession(db, token);
       if (!session) return null;
-      const admin = await db.prepare('SELECT id, username, active FROM platform_admins WHERE id = ?').get(session.user_id);
+      const admin = await db.prepare('SELECT id, username, active, totp_enabled FROM platform_admins WHERE id = ?').get(session.user_id);
       if (!admin || !admin.active) {
         await auth.destroyPlatformSession(db, token);
         return null;
@@ -583,6 +589,63 @@ async function createApplication(options = {}) {
         entry.details === undefined || entry.details === null ? null : JSON.stringify(entry.details),
         entry.ip || null
       );
+    }
+
+    function platformTotpAad(adminId) {
+      return 'tlapo:platform_totp:' + adminId;
+    }
+
+    async function verifyPlatformSecondFactor(admin, rawCode) {
+      const code = String(rawCode || '').trim();
+      if (!code) return false;
+      if (/^\d{6}$/.test(code)) {
+        if (!admin.totp_enabled || !admin.totp_secret) return false;
+        try {
+          const secret = secrets.decryptString(
+            config.encryptionKey,
+            admin.totp_secret,
+            platformTotpAad(admin.id)
+          );
+          return totp.verifyTotp(secret, code, currentMs());
+        } catch (_) {
+          return false;
+        }
+      }
+      const normalized = totp.normalizeRecoveryCode(code);
+      if (!normalized) return false;
+      const result = await db.prepare(
+        'UPDATE platform_recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL'
+      ).run(currentMs(), admin.id, totp.hashRecoveryCode(normalized));
+      return result.changes > 0;
+    }
+
+    async function issuePlatformSession(req, res, admin, details) {
+      const ip = clientIp(req);
+      const ttlMs = config.sessionPlatformHours * 3600000;
+      const token = await auth.createPlatformSession(db, {
+        userId: admin.id,
+        ttlMs,
+        ip,
+        userAgent: userAgent(req)
+      });
+      appendCookie(res, req, 'rc_platform', token, ttlMs);
+      await writePlatformAudit({
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'platform.login',
+        details: details || undefined,
+        ip,
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          role: 'platform',
+          admin: { id: admin.id, username: admin.username },
+          baseDomain: config.baseDomain,
+          now: currentMs()
+        }
+      };
     }
 
     const COMPANY_SELECT = `
@@ -1958,30 +2021,78 @@ async function createApplication(options = {}) {
         throw new HttpError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
       }
       clearAuthAttempt(ip, 'platform|' + username.toLowerCase(), key);
-      const ttlMs = config.sessionPlatformHours * 3600000;
-      const token = await auth.createPlatformSession(db, {
-        userId: admin.id,
-        ttlMs,
-        ip,
-        userAgent: userAgent(req)
-      });
-      appendCookie(res, req, 'rc_platform', token, ttlMs);
-      await writePlatformAudit({
-        actorId: admin.id,
-        actorLabel: admin.username,
-        action: 'platform.login',
-        ip,
-        at: currentMs()
-      });
-      return {
-        status: 200,
-        body: {
-          role: 'platform',
-          admin: { id: admin.id, username: admin.username },
-          baseDomain: config.baseDomain,
-          now: currentMs()
+      if (admin.totp_enabled) {
+        if (!admin.totp_secret) {
+          throw new HttpError(500, 'server_config', 'La cuenta tiene 2FA activo sin secreto válido; restablece con el script de plataforma');
         }
-      };
+        const challenge = await auth.createPlatformLoginChallenge(db, {
+          userId: admin.id,
+          ttlMs: PLATFORM_LOGIN_CHALLENGE_TTL_MS,
+          ip,
+          userAgent: userAgent(req)
+        });
+        await writePlatformAudit({
+          actorLabel: admin.username,
+          action: 'platform.login.2fa_challenge',
+          details: { username: admin.username },
+          ip,
+          at: currentMs()
+        });
+        return {
+          status: 200,
+          body: {
+            twoFactorRequired: true,
+            challenge: challenge.token,
+            expiresAt: challenge.expiresAt
+          }
+        };
+      }
+      return issuePlatformSession(req, res, admin);
+    }
+
+    async function platformVerifyTwoFactorLogin(req, res, body) {
+      const challengeToken = typeof body.challenge === 'string' ? body.challenge.trim() : '';
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!challengeToken || !code) {
+        throw new HttpError(400, 'invalid', 'El código de verificación es obligatorio');
+      }
+      const ip = clientIp(req);
+      const challenge = await auth.findPlatformLoginChallenge(db, challengeToken);
+      if (!challenge || challenge.attempts >= PLATFORM_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
+        if (challenge) await auth.destroyPlatformLoginChallenge(db, challengeToken);
+        throw new HttpError(401, 'invalid_credentials', 'El código de verificación no es válido');
+      }
+      const admin = await db.prepare('SELECT * FROM platform_admins WHERE id = ?').get(challenge.user_id);
+      if (!admin || !admin.active) {
+        await auth.destroyPlatformLoginChallenge(db, challengeToken);
+        throw new HttpError(401, 'invalid_credentials', 'El código de verificación no es válido');
+      }
+      const ipKey = 'platform2fa-ip|' + ip;
+      const userKey = 'platform2fa-user|' + admin.id;
+      if (limiter.isBlocked(ipKey) || limiter.isBlocked(userKey)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      if (!(await verifyPlatformSecondFactor(admin, code))) {
+        const attempts = await auth.incrementPlatformLoginChallengeAttempts(db, challenge.token_hash);
+        if (attempts >= PLATFORM_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
+          await auth.destroyPlatformLoginChallenge(db, challengeToken);
+        }
+        limiter.recordFailure(ipKey);
+        limiter.recordFailure(userKey);
+        await writePlatformAudit({
+          actorId: admin.id,
+          actorLabel: admin.username,
+          action: 'platform.login.2fa_failed',
+          details: { username: admin.username },
+          ip,
+          at: currentMs()
+        });
+        throw new HttpError(401, 'invalid_credentials', 'El código de verificación no es válido');
+      }
+      limiter.clear(ipKey);
+      limiter.clear(userKey);
+      await auth.destroyPlatformLoginChallenge(db, challengeToken);
+      return issuePlatformSession(req, res, admin, { twoFactor: true });
     }
 
     async function platformLogout(req, res) {
@@ -2007,6 +2118,7 @@ async function createApplication(options = {}) {
         status: 200,
         body: {
           admin: { id: context.admin.id, username: context.admin.username },
+          twoFactorEnabled: !!context.admin.totp_enabled,
           baseDomain: config.baseDomain,
           platformHost: config.platformHost || config.baseDomain,
           defaultTimezone: config.tz,
@@ -2016,11 +2128,159 @@ async function createApplication(options = {}) {
       };
     }
 
+    async function platformSetupTwoFactor(req) {
+      const context = await requirePlatformAdmin(req);
+      const admin = await db.prepare('SELECT id, username, totp_enabled FROM platform_admins WHERE id = ?').get(context.admin.id);
+      if (!admin) throw new HttpError(404, 'not_found', 'Superadministrador no encontrado');
+      if (admin.totp_enabled) throw new HttpError(409, 'already_enabled', 'La autenticación de dos factores ya está activa');
+      if (!config.encryptionKey) {
+        throw new HttpError(500, 'server_config', 'Falta configurar APP_ENCRYPTION_KEY en el servidor');
+      }
+      const secret = totp.generateSecret();
+      await db.prepare('UPDATE platform_admins SET totp_secret = ?, totp_enabled = 0 WHERE id = ?').run(
+        secrets.encryptString(config.encryptionKey, secret, platformTotpAad(admin.id)),
+        admin.id
+      );
+      await writePlatformAudit({
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'platform_admin.2fa_setup_started',
+        details: { userId: admin.id },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          secret,
+          otpAuthUrl: totp.keyUri('Tlapo', admin.username, secret)
+        }
+      };
+    }
+
+    async function platformEnableTwoFactor(req, body) {
+      const context = await requirePlatformAdmin(req);
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!code) throw new HttpError(400, 'invalid', 'Escribe el código de verificación');
+      const admin = await db.prepare('SELECT * FROM platform_admins WHERE id = ?').get(context.admin.id);
+      if (!admin) throw new HttpError(404, 'not_found', 'Superadministrador no encontrado');
+      if (admin.totp_enabled) throw new HttpError(409, 'already_enabled', 'La autenticación de dos factores ya está activa');
+      if (!admin.totp_secret) throw new HttpError(400, 'setup_required', 'Inicia la configuración de 2FA');
+      let valid = false;
+      try {
+        const secret = secrets.decryptString(config.encryptionKey, admin.totp_secret, platformTotpAad(admin.id));
+        valid = totp.verifyTotp(secret, code, currentMs());
+      } catch (_) {
+        valid = false;
+      }
+      if (!valid) throw new HttpError(401, 'invalid_code', 'El código de verificación no es correcto');
+      const recoveryCodes = totp.generateRecoveryCodes(PLATFORM_RECOVERY_CODE_COUNT);
+      const nowMs = currentMs();
+      await db.tx(async (tx) => {
+        await tx.prepare('UPDATE platform_admins SET totp_enabled = 1 WHERE id = ?').run(admin.id);
+        await tx.prepare('DELETE FROM platform_recovery_codes WHERE user_id = ?').run(admin.id);
+        for (const recovery of recoveryCodes) {
+          await tx.prepare(
+            'INSERT INTO platform_recovery_codes (user_id, code_hash, created_at) VALUES (?,?,?)'
+          ).run(admin.id, totp.hashRecoveryCode(recovery), nowMs);
+        }
+      });
+      await auth.destroyPlatformSessionsForUser(db, admin.id, context.session.token_hash);
+      await auth.destroyPlatformLoginChallengesForUser(db, admin.id);
+      await writePlatformAudit({
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'platform_admin.2fa_enabled',
+        details: { userId: admin.id },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 200, body: { twoFactorEnabled: true, recoveryCodes } };
+    }
+
+    async function platformDisableTwoFactor(req, body) {
+      const context = await requirePlatformAdmin(req);
+      const password = typeof body.password === 'string' ? body.password : '';
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!password || !code) throw new HttpError(400, 'invalid', 'Indica tu contraseña y el código de verificación');
+      const admin = await db.prepare('SELECT * FROM platform_admins WHERE id = ?').get(context.admin.id);
+      if (!admin) throw new HttpError(404, 'not_found', 'Superadministrador no encontrado');
+      if (!admin.totp_enabled) throw new HttpError(400, 'not_enabled', 'La autenticación de dos factores no está activa');
+      const ip = clientIp(req);
+      const failKey = 'platform2fa-disable|' + ip + '|' + admin.id;
+      if (limiter.isBlocked(failKey)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados intentos. Intenta de nuevo más tarde');
+      }
+      if (!(await auth.verifySecretAsync(password, admin.password_hash))) {
+        limiter.recordFailure(failKey);
+        throw new HttpError(401, 'invalid_credentials', 'La contraseña actual no es correcta');
+      }
+      if (!(await verifyPlatformSecondFactor(admin, code))) {
+        limiter.recordFailure(failKey);
+        throw new HttpError(401, 'invalid_credentials', 'El código de verificación no es válido');
+      }
+      limiter.clear(failKey);
+      const nowMs = currentMs();
+      await db.tx(async (tx) => {
+        await tx.prepare('UPDATE platform_admins SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(admin.id);
+        await tx.prepare('DELETE FROM platform_recovery_codes WHERE user_id = ?').run(admin.id);
+        await tx.prepare('DELETE FROM platform_login_challenges WHERE user_id = ?').run(admin.id);
+      });
+      await auth.destroyPlatformSessionsForUser(db, admin.id, context.session.token_hash);
+      await writePlatformAudit({
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'platform_admin.2fa_disabled',
+        details: { userId: admin.id },
+        ip,
+        at: nowMs
+      });
+      return { status: 200, body: { twoFactorEnabled: false } };
+    }
+
+    async function platformListOwnSessions(req) {
+      const context = await requirePlatformAdmin(req);
+      const rows = await db.prepare(
+        'SELECT token_hash, created_at, expires_at, ip, user_agent FROM platform_sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, token_hash ASC LIMIT 20'
+      ).all(context.admin.id, currentMs());
+      return {
+        status: 200,
+        body: {
+          sessions: rows.map((row) => ({
+            createdAt: row.created_at,
+            expiresAt: row.expires_at,
+            ip: row.ip || '',
+            userAgent: row.user_agent || '',
+            current: row.token_hash === context.session.token_hash
+          }))
+        }
+      };
+    }
+
+    async function platformLogoutAll(req, res) {
+      const cookies = auth.parseCookies(req.headers.cookie);
+      const context = await getPlatformAdmin(req);
+      if (context) {
+        await auth.destroyPlatformSessionsForUser(db, context.admin.id);
+        await auth.destroyPlatformLoginChallengesForUser(db, context.admin.id);
+        await writePlatformAudit({
+          actorId: context.admin.id,
+          actorLabel: context.admin.username,
+          action: 'platform.logout_all',
+          ip: clientIp(req),
+          at: currentMs()
+        });
+      }
+      if (cookies.rc_platform) clearCookie(res, req, 'rc_platform');
+      return { status: 200, body: { ok: true } };
+    }
+
     function platformAdminView(row) {
       return {
         id: row.id,
         username: row.username,
         active: !!row.active,
+        twoFactorEnabled: !!row.totp_enabled,
         createdAt: row.created_at
       };
     }
@@ -2028,7 +2288,7 @@ async function createApplication(options = {}) {
     async function platformListAdmins(req) {
       await requirePlatformAdmin(req);
       const rows = await db.prepare(
-        'SELECT id, username, active, created_at FROM platform_admins ORDER BY id ASC'
+        'SELECT id, username, active, totp_enabled, created_at FROM platform_admins ORDER BY id ASC'
       ).all();
       return {
         status: 200,
@@ -2056,7 +2316,7 @@ async function createApplication(options = {}) {
         const inserted = await db.prepare(
           'INSERT INTO platform_admins (username, password_hash, created_at) VALUES (?,?,?) RETURNING id'
         ).run(username, auth.hashSecret(password), nowMs);
-        created = { id: inserted.lastInsertRowid, username, active: true, createdAt: nowMs };
+        created = { id: inserted.lastInsertRowid, username, active: true, twoFactorEnabled: false, createdAt: nowMs };
       } catch (error) {
         if (error && error.code === '23505') {
           throw new HttpError(409, 'duplicate', 'Ya existe un superadministrador con ese usuario');
@@ -2126,7 +2386,7 @@ async function createApplication(options = {}) {
       const result = await db.tx(async (tx) => {
         await tx.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_platform_admins'))");
         const target = await tx.prepare(
-          'SELECT id, username, active, created_at FROM platform_admins WHERE id = ?'
+          'SELECT id, username, active, totp_enabled, created_at FROM platform_admins WHERE id = ?'
         ).get(id);
         if (!target) throw new HttpError(404, 'not_found', 'Superadministrador no encontrado');
 
@@ -2192,13 +2452,15 @@ async function createApplication(options = {}) {
 
         if (nextActive === 0) {
           await auth.destroyPlatformSessionsForUser(tx, id);
+          await auth.destroyPlatformLoginChallengesForUser(tx, id);
         } else if (hasPassword) {
           const keepTokenHash = target.id === platformCtx.admin.id ? platformCtx.session.token_hash : null;
           await auth.destroyPlatformSessionsForUser(tx, id, keepTokenHash);
+          await auth.destroyPlatformLoginChallengesForUser(tx, id);
         }
 
         const updated = await tx.prepare(
-          'SELECT id, username, active, created_at FROM platform_admins WHERE id = ?'
+          'SELECT id, username, active, totp_enabled, created_at FROM platform_admins WHERE id = ?'
         ).get(id);
         return {
           admin: platformAdminView(updated),
@@ -2637,10 +2899,16 @@ async function createApplication(options = {}) {
       { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'platform', handler: async (ctx) => platformWhatsappVerify(ctx.req, ctx.res, ctx.url) },
       { method: 'POST', pattern: compilePattern('/webhooks/whatsapp'), scope: 'platform', handler: async (ctx) => platformWhatsappWebhook(ctx.req, ctx.res) },
       { method: 'POST', pattern: compilePattern('/webhooks/telegram'), scope: 'platform', handler: async (ctx) => platformTelegramWebhook(ctx.req, ctx.res) },
-      { method: 'GET', pattern: compilePattern('/api/platform/auth/me'), scope: 'platform', handler: async (ctx) => platformMe(ctx.req) },
-      { method: 'POST', pattern: compilePattern('/api/platform/auth/login'), scope: 'platform', handler: async (ctx) => platformLogin(ctx.req, ctx.res, await readJson(ctx.req)) },
-      { method: 'POST', pattern: compilePattern('/api/platform/auth/logout'), scope: 'platform', handler: async (ctx) => platformLogout(ctx.req, ctx.res) },
-      { method: 'GET', pattern: compilePattern('/api/platform/domain-check'), scope: 'platform', handler: async (ctx) => platformDomainCheck(ctx.req, ctx.url) },
+        { method: 'GET', pattern: compilePattern('/api/platform/auth/me'), scope: 'platform', handler: async (ctx) => platformMe(ctx.req) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/login'), scope: 'platform', handler: async (ctx) => platformLogin(ctx.req, ctx.res, await readJson(ctx.req)) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/login/2fa'), scope: 'platform', handler: async (ctx) => platformVerifyTwoFactorLogin(ctx.req, ctx.res, await readJson(ctx.req)) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/logout'), scope: 'platform', handler: async (ctx) => platformLogout(ctx.req, ctx.res) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/logout-all'), scope: 'platform', handler: async (ctx) => platformLogoutAll(ctx.req, ctx.res) },
+        { method: 'GET', pattern: compilePattern('/api/platform/auth/sessions'), scope: 'platform', handler: async (ctx) => platformListOwnSessions(ctx.req) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/2fa/setup'), scope: 'platform', handler: async (ctx) => platformSetupTwoFactor(ctx.req) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/2fa/enable'), scope: 'platform', handler: async (ctx) => platformEnableTwoFactor(ctx.req, await readJson(ctx.req)) },
+        { method: 'POST', pattern: compilePattern('/api/platform/auth/2fa/disable'), scope: 'platform', handler: async (ctx) => platformDisableTwoFactor(ctx.req, await readJson(ctx.req)) },
+        { method: 'GET', pattern: compilePattern('/api/platform/domain-check'), scope: 'platform', handler: async (ctx) => platformDomainCheck(ctx.req, ctx.url) },
       { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformCreateAdmin(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/platform/admins/:id'), scope: 'platform', handler: async (ctx) => platformUpdateAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },

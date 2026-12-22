@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const time = require('../src/time');
+const totp = require('../src/totp');
 const {
   BASE_DOMAIN,
   PLATFORM_USERNAME,
@@ -119,7 +120,7 @@ test('plataforma: alta y listado de superadministradores, sesiones simultáneas'
     response = await current.get('/api/platform/admins');
     assert.equal(response.status, 200);
     assert.deepEqual(response.data.admins.map((admin) => admin.username), [PLATFORM_USERNAME]);
-    assert.deepEqual(Object.keys(response.data.admins[0]).sort(), ['active', 'createdAt', 'id', 'username']);
+    assert.deepEqual(Object.keys(response.data.admins[0]).sort(), ['active', 'createdAt', 'id', 'twoFactorEnabled', 'username']);
     assert.equal(response.data.admins[0].active, true);
 
     response = await current.post('/api/platform/admins', { username: 'ana.plataforma' });
@@ -164,7 +165,7 @@ test('plataforma: alta y listado de superadministradores, sesiones simultáneas'
       [PLATFORM_USERNAME, 'ana.plataforma', 'paco']
     );
     for (const admin of response.data.admins) {
-      assert.deepEqual(Object.keys(admin).sort(), ['active', 'createdAt', 'id', 'username']);
+      assert.deepEqual(Object.keys(admin).sort(), ['active', 'createdAt', 'id', 'twoFactorEnabled', 'username']);
     }
 
     const ana = ctx.client();
@@ -2080,6 +2081,83 @@ test('sesiones: revocación por PIN, contraseña y cambio propio', async () => {
     response = await admin.get('/api/admin/employees');
     assert.equal(response.status, 200);
     response = await admin2.get('/api/admin/employees');
+    assert.equal(response.status, 401);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('plataforma: alta, login en dos pasos, recuperación y cierre global de sesiones', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    const username = 'dosfactores';
+    const password = 'DosFactores-2026!';
+    let response = await platform.post('/api/platform/admins', { username, password });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+
+    const admin = ctx.client(BASE_DOMAIN);
+    response = await admin.post('/api/platform/auth/login', { username, password });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.role, 'platform');
+    response = await admin.get('/api/platform/auth/me');
+    assert.equal(response.data.twoFactorEnabled, false);
+
+    response = await admin.post('/api/platform/auth/2fa/setup');
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    const secret = response.data.secret;
+    assert.match(response.data.otpAuthUrl, /^otpauth:\/\/totp\//);
+    response = await admin.post('/api/platform/auth/2fa/enable', {
+      code: totp.totpCode(secret, ctx.clock.now)
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.twoFactorEnabled, true);
+    const recoveryCodes = response.data.recoveryCodes;
+    assert.equal(recoveryCodes.length, 8);
+
+    response = await platform.get('/api/platform/admins');
+    assert.equal(
+      response.data.admins.find((item) => item.username === username).twoFactorEnabled,
+      true
+    );
+    response = await admin.get('/api/platform/auth/sessions');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.sessions[0].current, true);
+
+    const second = ctx.client(BASE_DOMAIN);
+    response = await second.post('/api/platform/auth/login', { username, password });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.twoFactorRequired, true);
+    assert.ok(response.data.challenge);
+    const firstChallenge = response.data.challenge;
+    response = await second.get('/api/platform/auth/me');
+    assert.equal(response.status, 401);
+    response = await second.post('/api/platform/auth/login/2fa', {
+      challenge: firstChallenge,
+      code: 'codigo-invalido'
+    });
+    assert.equal(response.status, 401);
+
+    const fourth = ctx.client(BASE_DOMAIN);
+    response = await fourth.post('/api/platform/auth/login', { username, password });
+    response = await fourth.post('/api/platform/auth/login/2fa', {
+      challenge: response.data.challenge,
+      code: totp.totpCode(secret, ctx.clock.now)
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.role, 'platform');
+
+    const recover = ctx.client(BASE_DOMAIN);
+    response = await recover.post('/api/platform/auth/login', { username, password });
+    response = await recover.post('/api/platform/auth/login/2fa', {
+      challenge: response.data.challenge,
+      code: recoveryCodes[0]
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+
+    response = await admin.post('/api/platform/auth/logout-all');
+    assert.equal(response.status, 200);
+    response = await admin.get('/api/platform/auth/sessions');
     assert.equal(response.status, 401);
   } finally {
     await ctx.close();

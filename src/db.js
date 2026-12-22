@@ -12,9 +12,13 @@ CREATE TABLE IF NOT EXISTS platform_admins (
   id BIGSERIAL PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  totp_secret TEXT,
+  totp_enabled INTEGER NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL
 );
 ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS active INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS totp_enabled INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS platform_sessions (
   token_hash TEXT PRIMARY KEY,
@@ -25,6 +29,26 @@ CREATE TABLE IF NOT EXISTS platform_sessions (
   user_agent TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_platform_sessions_expires ON platform_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS platform_login_challenges (
+  token_hash TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES platform_admins(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  ip TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_login_challenges_expires ON platform_login_challenges(expires_at);
+
+CREATE TABLE IF NOT EXISTS platform_recovery_codes (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES platform_admins(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_recovery_user ON platform_recovery_codes(user_id, used_at);
 
 CREATE TABLE IF NOT EXISTS companies (
   id BIGSERIAL PRIMARY KEY,

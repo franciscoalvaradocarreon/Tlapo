@@ -103,6 +103,17 @@
           <p class="form-error" id="platform-login-error" role="alert" hidden></p>
           <button class="btn btn-primary btn-block" id="platform-login-submit" type="submit">Entrar</button>
         </form>
+
+        <form class="auth-form" id="platform-2fa-form" novalidate hidden>
+          <p class="field-hint">Escribe el código de 6 dígitos de tu aplicación de autenticación o usa un código de recuperación.</p>
+          <label class="field" for="platform-2fa-code">
+            <span class="field-label">Código de verificación</span>
+            <input class="input" id="platform-2fa-code" name="code" autocomplete="one-time-code" maxlength="32" required>
+          </label>
+          <p class="form-error" id="platform-2fa-error" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block" id="platform-2fa-submit" type="submit">Verificar</button>
+          <button class="btn btn-block" id="platform-2fa-back" type="button">Volver</button>
+        </form>
       </div>
     </main>
   </div>
@@ -221,6 +232,34 @@
           </div>
         </header>
 
+        <section class="card" aria-labelledby="security-title">
+          <div class="card-head">
+            <div>
+              <h2 id="security-title">Seguridad de mi cuenta</h2>
+              <p class="card-sub" id="security-summary">Cargando…</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm" id="two-factor-action" type="button">Activar 2FA</button>
+              <button class="btn btn-sm" id="logout-all-btn" type="button">Cerrar todas mis sesiones</button>
+            </div>
+          </div>
+          <p class="field-hint">La autenticación de dos factores es opcional. Al activarla, además de tu contraseña se pedirá un código de tu aplicación de autenticación. Los códigos de recuperación se muestran una sola vez.</p>
+          <div class="table-wrap platform-table-wrap" id="security-sessions-wrap" hidden>
+            <table class="platform-table">
+              <thead>
+                <tr>
+                  <th scope="col">Sesión</th>
+                  <th scope="col">IP</th>
+                  <th scope="col">Inicio</th>
+                  <th scope="col">Vence</th>
+                </tr>
+              </thead>
+              <tbody id="security-sessions-body"></tbody>
+            </table>
+          </div>
+          <p class="field-hint" id="security-sessions-empty" hidden>No hay sesiones activas.</p>
+        </section>
+
         <section class="card" aria-labelledby="admins-title">
           <div class="card-head">
             <div>
@@ -238,6 +277,7 @@
                 <tr>
                   <th scope="col">Usuario</th>
                   <th scope="col">Estado</th>
+                  <th scope="col">2FA</th>
                   <th scope="col">Alta</th>
                   <th scope="col"><span class="sr-only">Acciones</span></th>
                 </tr>
@@ -544,6 +584,88 @@
         <button class="btn btn-danger" id="deactivate-admin-submit" type="submit">Desactivar cuenta</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="modal" id="two-factor-setup-dialog" aria-labelledby="two-factor-setup-title">
+    <form id="two-factor-setup-form" novalidate>
+      <div class="modal-head">
+        <h2 id="two-factor-setup-title">Activar 2FA</h2>
+        <p>Agrega esta cuenta a una aplicación de autenticación y confirma el primer código.</p>
+      </div>
+      <div class="modal-body">
+        <div class="platform-credential-block">
+          <span class="field-label">Clave manual</span>
+          <span class="platform-url" id="two-factor-secret"></span>
+        </div>
+        <p class="field-hint">Copia esta clave en tu aplicación de autenticación con la opción de ingresar una clave manual. La aplicación mostrará un código de 6 dígitos.</p>
+        <label class="field" for="two-factor-code">
+          <span class="field-label">Código de 6 dígitos</span>
+          <input class="input" id="two-factor-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" required>
+        </label>
+        <p class="form-error" id="two-factor-setup-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="two-factor-enable-submit" type="submit">Activar 2FA</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="two-factor-recovery-dialog" aria-labelledby="two-factor-recovery-title">
+    <div class="modal-head">
+      <h2 id="two-factor-recovery-title">Guarda tus códigos de recuperación</h2>
+      <p>Si pierdes el dispositivo, podrás usar uno de estos códigos para entrar.</p>
+    </div>
+    <div class="modal-body">
+      <div class="platform-credential-block">
+        <span class="field-label">Códigos de un solo uso</span>
+        <div class="mono" id="two-factor-recovery-codes"></div>
+      </div>
+      <p class="field-hint">Cada código sirve una sola vez y no se vuelven a mostrar. Guárdalos en un lugar seguro. Después de usarlos puedes desactivar 2FA y volver a activarla para generar códigos nuevos.</p>
+      <p class="form-error" id="two-factor-recovery-error" role="alert" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-primary" id="two-factor-recovery-close" type="button" data-close>He guardado los códigos</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="two-factor-disable-dialog" aria-labelledby="two-factor-disable-title">
+    <form id="two-factor-disable-form" novalidate>
+      <div class="modal-head">
+        <h2 id="two-factor-disable-title">Desactivar 2FA</h2>
+        <p>Confirma tu contraseña y un código actual para desactivar la autenticación de dos factores.</p>
+      </div>
+      <div class="modal-body">
+        <p class="notice">Las demás sesiones de tu cuenta se cerrarán. La sesión actual se conserva.</p>
+        <label class="field" for="two-factor-disable-password">
+          <span class="field-label">Contraseña actual</span>
+          <input class="input" id="two-factor-disable-password" type="password" autocomplete="current-password" required>
+        </label>
+        <label class="field" for="two-factor-disable-code">
+          <span class="field-label">Código de verificación o recuperación</span>
+          <input class="input" id="two-factor-disable-code" autocomplete="one-time-code" maxlength="32" required>
+        </label>
+        <p class="form-error" id="two-factor-disable-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-danger" id="two-factor-disable-submit" type="submit">Desactivar 2FA</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="logout-all-dialog" aria-labelledby="logout-all-title">
+    <div class="modal-head">
+      <h2 id="logout-all-title">Cerrar todas mis sesiones</h2>
+      <p>Se cerrarán todas las sesiones de plataforma de tu cuenta, incluida la actual.</p>
+    </div>
+    <div class="modal-body">
+      <p class="notice">Tendrás que iniciar sesión de nuevo para volver a entrar.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cancelar</button>
+      <button class="btn btn-danger" id="logout-all-confirm" type="button">Cerrar sesiones</button>
+    </div>
   </dialog>
 
   <dialog class="modal modal-wide" id="channels-dialog" aria-labelledby="channels-title">

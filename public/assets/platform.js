@@ -18,6 +18,8 @@
     editingAdmin: null,
     passwordAdmin: null,
     deactivateAdmin: null,
+    twoFactorChallenge: null,
+    sessions: [],
     platformChannels: null,
     editCompanyLogo: null,
     editCompanyLogoDirty: false,
@@ -99,6 +101,8 @@
     state.editingAdmin = null;
     state.passwordAdmin = null;
     state.deactivateAdmin = null;
+    state.twoFactorChallenge = null;
+    state.sessions = [];
     state.editCompanyLogo = null;
     state.editCompanyLogoDirty = false;
     state.editCompanyLogoReading = false;
@@ -117,6 +121,10 @@
     $('app-view').hidden = true;
     $('platform-loading').hidden = true;
     $('auth-view').hidden = false;
+    $('platform-login-form').hidden = false;
+    $('platform-2fa-form').hidden = true;
+    $('platform-2fa-code').value = '';
+    clearError($('platform-2fa-error'));
     $('login-password').value = '';
     clearError($('platform-login-error'));
     setTimeout(function () {
@@ -291,6 +299,7 @@
   function renderAdminRow(admin) {
     var isSelf = state.me && state.me.admin && Number(state.me.admin.id) === Number(admin.id);
     var active = !!admin.active;
+    var twoFactor = !!admin.twoFactorEnabled;
     var activeCount = state.admins.filter(function (item) { return item.active; }).length;
     var actions =
       '<button class="row-action" type="button" data-action="edit" data-id="' + admin.id + '" aria-label="Editar a ' + esc(admin.username) + '">Editar</button>' +
@@ -304,6 +313,7 @@
       '<td><span class="platform-account-name">' + esc(admin.username) + '</span>' +
         (isSelf ? '<span class="cell-sub mono">Tú</span>' : '') + '</td>' +
       '<td><span class="status ' + (active ? 'ok' : 'pending') + '">' + (active ? 'Activo' : 'Inactivo') + '</span></td>' +
+      '<td><span class="status ' + (twoFactor ? 'ok' : 'pending') + '">' + (twoFactor ? 'Activa' : 'Sin 2FA') + '</span></td>' +
       '<td class="mono">' + esc(formatAdminDate(admin.createdAt)) + '</td>' +
       '<td><div class="row-actions">' + actions + '</div></td>' +
     '</tr>';
@@ -367,6 +377,86 @@
     }
   }
 
+  function formatSecurityDate(value) {
+    var date = new Date(Number(value));
+    if (!Number.isFinite(date.getTime())) return '—';
+    return date.toLocaleString('es-MX', {
+      day: 'numeric', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit'
+    }).replace(/\./g, '');
+  }
+
+  function renderSessionRow(session) {
+    var agent = String(session.userAgent || '');
+    if (agent.length > 90) agent = agent.slice(0, 88) + '…';
+    return '<tr>' +
+      '<td><span class="status ' + (session.current ? 'ok' : 'pending') + '">' + (session.current ? 'Actual' : 'Otra') + '</span></td>' +
+      '<td class="mono">' + esc(session.ip || 'Sin IP') +
+        (agent ? '<span class="cell-sub">' + esc(agent) + '</span>' : '') + '</td>' +
+      '<td class="mono">' + esc(formatSecurityDate(session.createdAt)) + '</td>' +
+      '<td class="mono">' + esc(formatSecurityDate(session.expiresAt)) + '</td>' +
+    '</tr>';
+  }
+
+  function renderSecurity() {
+    var enabled = !!(state.me && state.me.twoFactorEnabled);
+    var sessions = state.sessions || [];
+    var count = sessions.length;
+    var sessionText = count
+      ? ' · ' + count + (count === 1 ? ' sesión activa' : ' sesiones activas')
+      : '';
+    setText('security-summary', (enabled ? '2FA activa' : '2FA inactiva') + sessionText);
+    setText('two-factor-action', enabled ? 'Desactivar 2FA' : 'Activar 2FA');
+    $('security-sessions-wrap').hidden = count === 0;
+    $('security-sessions-empty').hidden = count > 0;
+    $('security-sessions-body').innerHTML = sessions.map(renderSessionRow).join('');
+  }
+
+  async function loadSecurity() {
+    try {
+      var data = await RC.api.get('/api/platform/auth/sessions');
+      state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      renderSecurity();
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        showAuth();
+        return;
+      }
+      state.sessions = [];
+      renderSecurity();
+      RC.toast(errorMessage(error), 'error');
+    }
+  }
+
+  async function openTwoFactorSetup() {
+    try {
+      var data = await RC.api.post('/api/platform/auth/2fa/setup');
+      setText('two-factor-secret', data.secret || '');
+      $('two-factor-code').value = '';
+      clearError($('two-factor-setup-error'));
+      openDialog($('two-factor-setup-dialog'));
+      setTimeout(function () { $('two-factor-code').focus(); }, 0);
+    } catch (error) {
+      if (authError(error)) return;
+      RC.toast(errorMessage(error), 'error');
+    }
+  }
+
+  function openTwoFactorDisable() {
+    $('two-factor-disable-form').reset();
+    clearError($('two-factor-disable-error'));
+    openDialog($('two-factor-disable-dialog'));
+    setTimeout(function () { $('two-factor-disable-password').focus(); }, 0);
+  }
+
+  function openRecoveryCodes(codes) {
+    $('two-factor-recovery-codes').innerHTML = (codes || []).map(function (code) {
+      return '<div>' + esc(code) + '</div>';
+    }).join('');
+    clearError($('two-factor-recovery-error'));
+    openDialog($('two-factor-recovery-dialog'));
+  }
+
   function viewFromHash() {
     return window.location.hash === '#superadministradores' ? 'admins' : 'empresas';
   }
@@ -386,7 +476,10 @@
   }
 
   async function loadView(view) {
-    if (view === 'admins') await loadAdmins();
+    if (view === 'admins') {
+      await loadAdmins();
+      await loadSecurity();
+    }
     else await loadCompanies();
   }
 
@@ -1296,18 +1389,62 @@
         setError(errorEl, 'Escribe tu usuario y contraseña.');
         return;
       }
-      var button = $('platform-login-submit');
-      button.disabled = true;
-      try {
-        await RC.api.post('/api/platform/auth/login', { username: username, password: password });
-        $('login-password').value = '';
-        await enterPlatform();
-      } catch (error) {
-        setError(errorEl, isUnauthorized(error) ? 'Usuario o contraseña incorrectos' : errorMessage(error));
-      } finally {
-        button.disabled = false;
-      }
-    });
+        var button = $('platform-login-submit');
+        button.disabled = true;
+        try {
+          var result = await RC.api.post('/api/platform/auth/login', { username: username, password: password });
+          $('login-password').value = '';
+          if (result && result.twoFactorRequired) {
+            state.twoFactorChallenge = result.challenge;
+            $('platform-login-form').hidden = true;
+            $('platform-2fa-form').hidden = false;
+            $('platform-2fa-code').value = '';
+            clearError($('platform-2fa-error'));
+            setTimeout(function () { $('platform-2fa-code').focus(); }, 0);
+            return;
+          }
+          await enterPlatform();
+        } catch (error) {
+          setError(errorEl, isUnauthorized(error) ? 'Usuario o contraseña incorrectos' : errorMessage(error));
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $('platform-2fa-form').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var errorEl = $('platform-2fa-error');
+        clearError(errorEl);
+        var code = text('platform-2fa-code');
+        if (!code) {
+          setError(errorEl, 'Escribe el código de verificación.');
+          return;
+        }
+        var button = $('platform-2fa-submit');
+        button.disabled = true;
+        try {
+          await RC.api.post('/api/platform/auth/login/2fa', {
+            challenge: state.twoFactorChallenge,
+            code: code
+          });
+          state.twoFactorChallenge = null;
+          $('platform-2fa-code').value = '';
+          await enterPlatform();
+        } catch (error) {
+          setError(errorEl, isUnauthorized(error) ? 'El código de verificación no es válido.' : errorMessage(error));
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $('platform-2fa-back').addEventListener('click', function () {
+        state.twoFactorChallenge = null;
+        $('platform-2fa-form').hidden = true;
+        $('platform-login-form').hidden = false;
+        $('platform-2fa-code').value = '';
+        clearError($('platform-2fa-error'));
+        $('login-password').focus();
+      });
 
     $('platform-logout-btn').addEventListener('click', async function () {
       try {
@@ -1323,8 +1460,80 @@
     $('refresh-companies').addEventListener('click', loadCompanies);
     $('companies-retry').addEventListener('click', loadCompanies);
     $('new-admin-btn').addEventListener('click', openCreateAdmin);
-    $('refresh-admins').addEventListener('click', loadAdmins);
-    $('admins-retry').addEventListener('click', loadAdmins);
+      $('refresh-admins').addEventListener('click', async function () {
+        await loadAdmins();
+        await loadSecurity();
+      });
+      $('admins-retry').addEventListener('click', loadAdmins);
+      $('two-factor-action').addEventListener('click', function () {
+        if (state.me && state.me.twoFactorEnabled) openTwoFactorDisable();
+        else openTwoFactorSetup();
+      });
+      $('logout-all-btn').addEventListener('click', function () {
+        openDialog($('logout-all-dialog'));
+      });
+      $('logout-all-confirm').addEventListener('click', async function () {
+        try {
+          await RC.api.post('/api/platform/auth/logout-all');
+        } catch (error) {
+          if (!isUnauthorized(error)) {
+            RC.toast(errorMessage(error), 'error');
+            return;
+          }
+        }
+        showAuth();
+      });
+      $('two-factor-setup-form').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var errorEl = $('two-factor-setup-error');
+        clearError(errorEl);
+        var code = text('two-factor-code');
+        if (!/^\d{6}$/.test(code)) {
+          setError(errorEl, 'Escribe el código de 6 dígitos de tu aplicación.');
+          return;
+        }
+        var submit = $('two-factor-enable-submit');
+        submit.disabled = true;
+        try {
+          var data = await RC.api.post('/api/platform/auth/2fa/enable', { code: code });
+          $('two-factor-setup-dialog').close();
+          if (state.me) state.me.twoFactorEnabled = true;
+          openRecoveryCodes(data.recoveryCodes || []);
+          await loadAdmins();
+          await loadSecurity();
+        } catch (error) {
+          if (authError(error)) return;
+          setError(errorEl, errorMessage(error));
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      $('two-factor-disable-form').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var errorEl = $('two-factor-disable-error');
+        clearError(errorEl);
+        var password = $('two-factor-disable-password').value;
+        var code = text('two-factor-disable-code');
+        if (!password || !code) {
+          setError(errorEl, 'Indica tu contraseña y un código actual.');
+          return;
+        }
+        var submit = $('two-factor-disable-submit');
+        submit.disabled = true;
+        try {
+          await RC.api.post('/api/platform/auth/2fa/disable', { password: password, code: code });
+          $('two-factor-disable-dialog').close();
+          if (state.me) state.me.twoFactorEnabled = false;
+          RC.toast('Autenticación de dos factores desactivada');
+          await loadAdmins();
+          await loadSecurity();
+        } catch (error) {
+          if (authError(error)) return;
+          setError(errorEl, errorMessage(error));
+        } finally {
+          submit.disabled = false;
+        }
+      });
     $('admins-body').addEventListener('click', function (event) {
       var button = event.target.closest('button[data-action]');
       if (!button) return;
@@ -1398,6 +1607,19 @@
     });
     $('deactivate-admin-dialog').addEventListener('close', function () {
       state.deactivateAdmin = null;
+    });
+    $('two-factor-setup-dialog').addEventListener('close', function () {
+      $('two-factor-setup-form').reset();
+      setText('two-factor-secret', '');
+      clearError($('two-factor-setup-error'));
+    });
+    $('two-factor-recovery-dialog').addEventListener('close', function () {
+      $('two-factor-recovery-codes').innerHTML = '';
+      clearError($('two-factor-recovery-error'));
+    });
+    $('two-factor-disable-dialog').addEventListener('close', function () {
+      $('two-factor-disable-form').reset();
+      clearError($('two-factor-disable-error'));
     });
     $('edit-company-dialog').addEventListener('close', function () {
       state.editCompanyLogo = null;
