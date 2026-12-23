@@ -14,6 +14,10 @@
       /[^A-Za-z0-9]/.test(value);
   }
 
+  function isValidCompanyAdminPassword(value) {
+    return typeof value === 'string' && value.length >= 10 && value.length <= 200;
+  }
+
   var state = {
     me: null,
     baseDomain: '',
@@ -28,6 +32,10 @@
     editingAdmin: null,
     passwordAdmin: null,
     deactivateAdmin: null,
+    companyAdminsCompany: null,
+    companyAdmins: [],
+    companyAdminPassword: null,
+    companyAdminDeactivate: null,
     twoFactorChallenge: null,
     sessions: [],
     audit: [],
@@ -112,6 +120,10 @@
     state.editingAdmin = null;
     state.passwordAdmin = null;
     state.deactivateAdmin = null;
+    state.companyAdminsCompany = null;
+    state.companyAdmins = [];
+    state.companyAdminPassword = null;
+    state.companyAdminDeactivate = null;
     state.twoFactorChallenge = null;
     state.sessions = [];
     state.audit = [];
@@ -229,6 +241,7 @@
       '<td><div class="channel-cell">' + channelLine('WhatsApp', channels.whatsapp) + channelLine('Telegram', channels.telegram) + '</div></td>' +
       '<td><div class="row-actions">' +
         '<button class="row-action" type="button" data-action="edit" data-id="' + company.id + '">Editar</button>' +
+        '<button class="row-action" type="button" data-action="admins" data-id="' + company.id + '">Administradores</button>' +
         '<button class="row-action" type="button" data-action="channels" data-id="' + company.id + '">Canales</button>' +
         '<a class="row-action" href="' + esc(url) + '" target="_blank" rel="noopener">Abrir</a>' +
       '</div></td>' +
@@ -457,6 +470,10 @@
     'platform_admin.2fa_disabled': '2FA desactivada',
     'company.created': 'Empresa creada',
     'company.updated': 'Empresa actualizada',
+    'company_admin.created': 'Administrador de empresa creado',
+    'company_admin.password_changed': 'Contraseña de administrador actualizada',
+    'company_admin.deactivated': 'Administrador de empresa desactivado',
+    'company_admin.reactivated': 'Administrador de empresa reactivado',
     'company.channel.updated': 'Canal de empresa actualizado',
     'platform.channel.updated': 'Canal de plataforma actualizado'
   };
@@ -1018,6 +1035,225 @@
     }
   }
 
+  function findCompanyAdmin(id) {
+    var wanted = Number(id);
+    for (var i = 0; i < state.companyAdmins.length; i++) {
+      if (Number(state.companyAdmins[i].id) === wanted) return state.companyAdmins[i];
+    }
+    return null;
+  }
+
+  function renderCompanyAdminRow(admin, activeCount) {
+    var active = !!admin.active;
+    var actions = '<button class="row-action" type="button" data-action="password" data-id="' + admin.id + '" aria-label="Cambiar contraseña de ' + esc(admin.username) + '">Cambiar contraseña</button>';
+    if (!active) {
+      actions += '<button class="row-action" type="button" data-action="reactivate" data-id="' + admin.id + '" aria-label="Reactivar a ' + esc(admin.username) + '">Reactivar</button>';
+    } else if (activeCount > 1) {
+      actions += '<button class="row-action" type="button" data-action="deactivate" data-id="' + admin.id + '" aria-label="Desactivar a ' + esc(admin.username) + '">Desactivar</button>';
+    }
+    return '<tr' + (active ? '' : ' class="is-inactive"') + '>' +
+      '<td><span class="platform-account-name">' + esc(admin.username) + '</span></td>' +
+      '<td><span class="status ' + (active ? 'ok' : 'pending') + '">' + (active ? 'Activo' : 'Inactivo') + '</span></td>' +
+      '<td class="mono">' + esc(formatAdminDate(admin.createdAt)) + '</td>' +
+      '<td><div class="row-actions">' + actions + '</div></td>' +
+    '</tr>';
+  }
+
+  function renderCompanyAdmins() {
+    var company = state.companyAdminsCompany;
+    var admins = state.companyAdmins || [];
+    if (!company) return;
+    var activeCount = admins.filter(function (admin) { return admin.active; }).length;
+    setText('company-admins-sub', company.name + ' · ' + companyUrl(company.slug) + ' · ' +
+      activeCount + ' activo' + (activeCount === 1 ? '' : 's') + ' de ' + admins.length);
+    if (!admins.length) {
+      $('company-admins-wrap').hidden = true;
+      $('company-admins-empty').hidden = false;
+      setText('company-admins-empty-text', 'Esta empresa no tiene administradores.');
+      $('company-admins-body').innerHTML = '';
+      return;
+    }
+    $('company-admins-empty').hidden = true;
+    $('company-admins-wrap').hidden = false;
+    $('company-admins-body').innerHTML = admins.map(function (admin) {
+      return renderCompanyAdminRow(admin, activeCount);
+    }).join('');
+  }
+
+  async function loadCompanyAdmins() {
+    var company = state.companyAdminsCompany;
+    if (!company) return;
+    clearError($('company-admins-error'));
+    try {
+      var data = await RC.api.get('/api/platform/companies/' + company.id + '/admins');
+      state.companyAdmins = Array.isArray(data.admins) ? data.admins : [];
+      renderCompanyAdmins();
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        showAuth();
+        return;
+      }
+      state.companyAdmins = [];
+      $('company-admins-wrap').hidden = true;
+      $('company-admins-empty').hidden = false;
+      setText('company-admins-empty-text', 'No se pudieron cargar los administradores.');
+      setError($('company-admins-error'), errorMessage(error));
+    }
+  }
+
+  function openCompanyAdmins(company) {
+    state.companyAdminsCompany = company;
+    state.companyAdmins = [];
+    clearError($('company-admins-error'));
+    setText('company-admins-sub', 'Cargando…');
+    $('company-admins-wrap').hidden = true;
+    $('company-admins-empty').hidden = false;
+    setText('company-admins-empty-text', 'Cargando administradores…');
+    openDialog($('company-admins-dialog'));
+    loadCompanyAdmins();
+  }
+
+  function openCompanyAdminCreate() {
+    var company = state.companyAdminsCompany;
+    if (!company) return;
+    $('company-admin-create-form').reset();
+    clearError($('company-admin-create-error'));
+    setText('company-admin-create-sub', 'Empresa: ' + company.name + ' · ' + companyUrl(company.slug));
+    $('company-admin-create-submit').disabled = false;
+    openDialog($('company-admin-create-dialog'));
+    setTimeout(function () { $('company-admin-new-username').focus(); }, 0);
+  }
+
+  async function submitCompanyAdminCreate(event) {
+    event.preventDefault();
+    var errorEl = $('company-admin-create-error');
+    clearError(errorEl);
+    var company = state.companyAdminsCompany;
+    if (!company) return;
+    var username = text('company-admin-new-username');
+    var password = $('company-admin-new-password').value;
+    if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
+      setError(errorEl, 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo).');
+      return;
+    }
+    if (password && !isValidCompanyAdminPassword(password)) {
+      setError(errorEl, 'La contraseña debe tener al menos 10 caracteres.');
+      return;
+    }
+    var submit = $('company-admin-create-submit');
+    submit.disabled = true;
+    try {
+      var body = { username: username };
+      if (password) body.password = password;
+      var result = await RC.api.post('/api/platform/companies/' + company.id + '/admins', body);
+      $('company-admin-create-dialog').close();
+      await loadCompanyAdmins();
+      openCredentialsDialog(company, result.admin.username, result.generatedPassword || null, 'company-admin-created');
+    } catch (error) {
+      if (authError(error)) return;
+      setError(errorEl, errorMessage(error));
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  function openCompanyAdminPassword(admin) {
+    state.companyAdminPassword = admin;
+    $('company-admin-password-form').reset();
+    clearError($('company-admin-password-error'));
+    $('company-admin-password-submit').disabled = false;
+    setText('company-admin-password-sub', 'Cuenta: ' + admin.username);
+    openDialog($('company-admin-password-dialog'));
+    setTimeout(function () { $('company-admin-password').focus(); }, 0);
+  }
+
+  async function submitCompanyAdminPassword(event) {
+    event.preventDefault();
+    var errorEl = $('company-admin-password-error');
+    clearError(errorEl);
+    var admin = state.companyAdminPassword;
+    var company = state.companyAdminsCompany;
+    if (!admin || !company) return;
+    var password = $('company-admin-password').value;
+    if (password && !isValidCompanyAdminPassword(password)) {
+      setError(errorEl, 'La contraseña debe tener al menos 10 caracteres.');
+      return;
+    }
+    var submit = $('company-admin-password-submit');
+    submit.disabled = true;
+    try {
+      var result = await RC.api.patch(
+        '/api/platform/companies/' + company.id + '/admins/' + admin.id,
+        { password: password }
+      );
+      var generatedPassword = (result && result.generatedPassword) || null;
+      $('company-admin-password-dialog').close();
+      RC.toast(generatedPassword ? 'Contraseña generada' : 'Contraseña actualizada');
+      await loadCompanyAdmins();
+      if (generatedPassword) {
+        openCredentialsDialog(company, admin.username, generatedPassword, 'company-admin-password');
+      }
+    } catch (error) {
+      if (authError(error)) return;
+      setError(errorEl, errorMessage(error));
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  function openCompanyAdminDeactivate(admin) {
+    state.companyAdminDeactivate = admin;
+    clearError($('company-admin-deactivate-error'));
+    $('company-admin-deactivate-submit').disabled = false;
+    setText('company-admin-deactivate-sub', 'Confirma la baja de ' + admin.username + '.');
+    openDialog($('company-admin-deactivate-dialog'));
+    setTimeout(function () { $('company-admin-deactivate-submit').focus(); }, 0);
+  }
+
+  async function submitCompanyAdminDeactivate(event) {
+    event.preventDefault();
+    var errorEl = $('company-admin-deactivate-error');
+    clearError(errorEl);
+    var admin = state.companyAdminDeactivate;
+    var company = state.companyAdminsCompany;
+    if (!admin || !company) return;
+    var submit = $('company-admin-deactivate-submit');
+    submit.disabled = true;
+    try {
+      await RC.api.patch(
+        '/api/platform/companies/' + company.id + '/admins/' + admin.id,
+        { active: false }
+      );
+      $('company-admin-deactivate-dialog').close();
+      RC.toast('Administrador desactivado');
+      await loadCompanyAdmins();
+    } catch (error) {
+      if (authError(error)) return;
+      setError(errorEl, errorMessage(error));
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  async function reactivateCompanyAdmin(admin, button) {
+    var company = state.companyAdminsCompany;
+    if (!company) return;
+    if (button) button.disabled = true;
+    try {
+      await RC.api.patch(
+        '/api/platform/companies/' + company.id + '/admins/' + admin.id,
+        { active: true }
+      );
+      RC.toast('Administrador reactivado');
+      await loadCompanyAdmins();
+    } catch (error) {
+      if (authError(error)) return;
+      RC.toast(errorMessage(error), 'error');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   async function onEditCompanyLogoFile(event) {
     var input = event.currentTarget;
     var file = input.files && input.files[0];
@@ -1057,7 +1293,10 @@
     renderEditCompanyLogo('');
   }
 
-  function openCredentialsDialog(company, adminUsername, generatedPassword) {
+  function openCredentialsDialog(company, adminUsername, generatedPassword, kind) {
+    var mode = kind || 'company';
+    var isCompany = mode === 'company';
+    var isPassword = mode === 'company-admin-password';
     var url = companyUrl(company.slug);
     state.credential = {
       url: url,
@@ -1065,18 +1304,25 @@
       password: generatedPassword || null,
       companyName: company.name
     };
+    setText('credentials-title', isCompany ? 'Empresa creada' : isPassword ? 'Contraseña actualizada' : 'Administrador creado');
     setText('credentials-sub', generatedPassword
-      ? 'Guarda la contraseña generada; no se vuelve a mostrar.'
-      : 'El acceso de administración quedó creado con la contraseña que definiste.');
+      ? (isPassword ? 'Guarda la contraseña nueva; no se vuelve a mostrar.' : 'Guarda la contraseña generada; no se vuelve a mostrar.')
+      : (isPassword ? 'La contraseña quedó actualizada.' : 'El acceso de administración quedó creado con la contraseña que definiste.'));
     var urlEl = $('credentials-url');
     urlEl.textContent = url;
     urlEl.href = url;
     $('credentials-open').href = url;
     setText('credentials-admin', adminUsername);
-    setText('credentials-password', generatedPassword || 'La definida al crear la empresa');
+    setText('credentials-password', generatedPassword || (isCompany
+      ? 'La definida al crear la empresa'
+      : isPassword ? 'La contraseña que definiste' : 'La definida al crear la cuenta'));
     setText('credentials-note', generatedPassword
-      ? 'La empresa puede entrar con este usuario y contraseña. La contraseña no se puede consultar después.'
-      : 'La empresa puede entrar con este usuario y la contraseña que definiste.');
+      ? (isCompany
+        ? 'La empresa puede entrar con este usuario y contraseña. La contraseña no se puede consultar después.'
+        : 'La cuenta puede entrar con este usuario y la contraseña nueva. La contraseña no se puede consultar después.')
+      : (isCompany
+        ? 'La empresa puede entrar con este usuario y la contraseña que definiste.'
+        : 'La cuenta puede entrar con este usuario y la contraseña que definiste.'));
     $('credentials-copy').disabled = false;
     openDialog($('credentials-dialog'));
     setTimeout(function () { $('credentials-close').focus(); }, 0);
@@ -1643,7 +1889,19 @@
       var company = findCompany(button.getAttribute('data-id'));
       if (!company) return;
       if (button.getAttribute('data-action') === 'edit') openEditCompany(company);
+      else if (button.getAttribute('data-action') === 'admins') openCompanyAdmins(company);
       else if (button.getAttribute('data-action') === 'channels') openChannels(company);
+    });
+
+    $('company-admins-body').addEventListener('click', function (event) {
+      var button = event.target.closest('button[data-action]');
+      if (!button) return;
+      var admin = findCompanyAdmin(button.getAttribute('data-id'));
+      if (!admin) return;
+      var action = button.getAttribute('data-action');
+      if (action === 'password') openCompanyAdminPassword(admin);
+      else if (action === 'deactivate') openCompanyAdminDeactivate(admin);
+      else if (action === 'reactivate') reactivateCompanyAdmin(admin, button);
     });
 
     $('create-company-form').addEventListener('submit', submitCreateCompany);
@@ -1652,6 +1910,10 @@
     $('reset-admin-password-form').addEventListener('submit', submitResetAdminPassword);
     $('deactivate-admin-form').addEventListener('submit', submitDeactivateAdmin);
     $('edit-company-form').addEventListener('submit', submitEditCompany);
+    $('new-company-admin-btn').addEventListener('click', openCompanyAdminCreate);
+    $('company-admin-create-form').addEventListener('submit', submitCompanyAdminCreate);
+    $('company-admin-password-form').addEventListener('submit', submitCompanyAdminPassword);
+    $('company-admin-deactivate-form').addEventListener('submit', submitCompanyAdminDeactivate);
     $('edit-company-logo-pick').addEventListener('click', function () {
       $('edit-company-logo-file').click();
     });
@@ -1717,6 +1979,23 @@
       state.editCompanyLogoDirty = false;
       state.editCompanyLogoReading = false;
       $('edit-company-logo-file').value = '';
+    });
+    $('company-admins-dialog').addEventListener('close', function () {
+      state.companyAdminsCompany = null;
+      state.companyAdmins = [];
+    });
+    $('company-admin-create-dialog').addEventListener('close', function () {
+      $('company-admin-create-form').reset();
+      clearError($('company-admin-create-error'));
+    });
+    $('company-admin-password-dialog').addEventListener('close', function () {
+      state.companyAdminPassword = null;
+      $('company-admin-password-form').reset();
+      clearError($('company-admin-password-error'));
+    });
+    $('company-admin-deactivate-dialog').addEventListener('close', function () {
+      state.companyAdminDeactivate = null;
+      clearError($('company-admin-deactivate-error'));
     });
     $('channels-close').addEventListener('click', function () {
       $('channels-dialog').close();

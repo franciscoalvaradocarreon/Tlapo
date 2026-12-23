@@ -55,7 +55,7 @@
               </li>
               <li>
                 <span class="ledger-row-title">Accesos</span>
-                <span class="ledger-row-desc">Un administrador por empresa</span>
+                  <span class="ledger-row-desc">Administradores por empresa</span>
               </li>
               <li>
                 <span class="ledger-row-title">Canales</span>
@@ -477,6 +477,99 @@
       <div class="modal-foot">
         <button class="btn" type="button" data-close>Cancelar</button>
         <button class="btn btn-primary" id="edit-company-submit" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal-wide" id="company-admins-dialog" aria-labelledby="company-admins-title">
+    <div class="modal-head">
+      <h2 id="company-admins-title">Administradores de la empresa</h2>
+      <p id="company-admins-sub"></p>
+    </div>
+    <div class="modal-body">
+      <div class="table-wrap platform-table-wrap" id="company-admins-wrap" hidden>
+        <table class="platform-table platform-admins-table">
+          <thead>
+            <tr>
+              <th scope="col">Usuario</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Alta</th>
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="company-admins-body"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="company-admins-empty" hidden>
+        <p id="company-admins-empty-text"></p>
+      </div>
+      <p class="form-error" id="company-admins-error" role="alert" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cerrar</button>
+      <button class="btn btn-primary" id="new-company-admin-btn" type="button">Nuevo administrador</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="company-admin-create-dialog" aria-labelledby="company-admin-create-title">
+    <form id="company-admin-create-form" novalidate>
+      <div class="modal-head">
+        <h2 id="company-admin-create-title">Nuevo administrador</h2>
+        <p id="company-admin-create-sub"></p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="company-admin-new-username">
+          <span class="field-label">Usuario</span>
+          <input class="input" id="company-admin-new-username" maxlength="32" autocomplete="off" placeholder="Ej. operador" required>
+        </label>
+        <label class="field" for="company-admin-new-password">
+          <span class="field-label">Contraseña</span>
+          <input class="input" id="company-admin-new-password" type="password" autocomplete="new-password" placeholder="Opcional">
+        </label>
+        <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará y se mostrará una sola vez.</p>
+        <p class="form-error" id="company-admin-create-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="company-admin-create-submit" type="submit">Crear administrador</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="company-admin-password-dialog" aria-labelledby="company-admin-password-title">
+    <form id="company-admin-password-form" novalidate>
+      <div class="modal-head">
+        <h2 id="company-admin-password-title">Cambiar contraseña</h2>
+        <p id="company-admin-password-sub"></p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="company-admin-password">
+          <span class="field-label">Nueva contraseña</span>
+          <input class="input" id="company-admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
+        </label>
+        <p class="field-hint">Debe tener al menos 10 caracteres. Si la dejas vacía se generará y se mostrará una sola vez. Se cerrarán sus sesiones abiertas.</p>
+        <p class="form-error" id="company-admin-password-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="company-admin-password-submit" type="submit">Actualizar contraseña</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="company-admin-deactivate-dialog" aria-labelledby="company-admin-deactivate-title">
+    <form id="company-admin-deactivate-form" novalidate>
+      <div class="modal-head">
+        <h2 id="company-admin-deactivate-title">Desactivar administrador</h2>
+        <p id="company-admin-deactivate-sub"></p>
+      </div>
+      <div class="modal-body">
+        <p class="notice">Se cerrarán sus sesiones activas. La cuenta y su historial se conservan; puedes reactivarla después.</p>
+        <p class="form-error" id="company-admin-deactivate-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-danger" id="company-admin-deactivate-submit" type="submit">Desactivar administrador</button>
       </div>
     </form>
   </dialog>

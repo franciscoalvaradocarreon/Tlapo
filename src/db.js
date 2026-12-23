@@ -128,10 +128,12 @@ CREATE TABLE IF NOT EXISTS admins (
   company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   username TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
   created_at BIGINT NOT NULL,
   UNIQUE (company_id, username),
   UNIQUE (company_id, id)
 );
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS active INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS idx_admins_company ON admins(company_id);
 
 CREATE TABLE IF NOT EXISTS employees (

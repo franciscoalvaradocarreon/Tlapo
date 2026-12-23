@@ -2389,3 +2389,121 @@ test('empleados: revocación de vínculos de mensajería', async () => {
     await ctx.close();
   }
 });
+
+test('plataforma: administradores de empresa, alta, contraseña y baja', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    const created = await createCompany(platform, {
+      name: 'Admins Demo',
+      slug: 'admins-demo',
+      adminUsername: 'jefe',
+      adminPassword: 'JefeInicial2026!',
+      legalName: 'Admins Demo, S.A. de C.V.',
+      legalAddress: 'Calle Administración 1, Ciudad de México',
+      privacyContactName: 'Privacidad Admins',
+      privacyEmail: 'privacidad@admins-demo.mx',
+      arcoContact: 'privacidad@admins-demo.mx'
+    });
+    const companyId = created.company.id;
+    const companyHost = tenantHost(created.company.slug);
+
+    let response = await platform.get('/api/platform/companies/' + companyId + '/admins');
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.admins.length, 1);
+    assert.equal(response.data.admins[0].username, 'jefe');
+    const initialAdminId = response.data.admins[0].id;
+    assert.equal(response.data.admins[0].active, true);
+
+    response = await platform.post('/api/platform/companies/' + companyId + '/admins', {
+      username: 'operador',
+      password: 'Operador2026!'
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    assert.equal(response.data.generatedPassword, null);
+    const operatorId = response.data.admin.id;
+
+    const operator = ctx.client(companyHost);
+    response = await operator.post('/api/auth/login', {
+      role: 'admin',
+      username: 'operador',
+      password: 'Operador2026!'
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+
+    response = await platform.post('/api/platform/companies/' + companyId + '/admins', {
+      username: 'automatico'
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    assert.equal(typeof response.data.generatedPassword, 'string');
+    const automaticId = response.data.admin.id;
+
+    response = await platform.patch(
+      '/api/platform/companies/' + companyId + '/admins/' + operatorId,
+      { password: 'NuevaClave2026!' }
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    response = await operator.get('/api/auth/me');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.admin, null);
+    const oldPassword = ctx.client(companyHost);
+    response = await oldPassword.post('/api/auth/login', {
+      role: 'admin',
+      username: 'operador',
+      password: 'Operador2026!'
+    });
+    assert.equal(response.status, 401);
+    const current = ctx.client(companyHost);
+    response = await current.post('/api/auth/login', {
+      role: 'admin',
+      username: 'operador',
+      password: 'NuevaClave2026!'
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+
+    response = await platform.patch(
+      '/api/platform/companies/' + companyId + '/admins/' + operatorId,
+      { active: false }
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    response = await current.get('/api/auth/me');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.admin, null);
+    const inactive = ctx.client(companyHost);
+    response = await inactive.post('/api/auth/login', {
+      role: 'admin',
+      username: 'operador',
+      password: 'NuevaClave2026!'
+    });
+    assert.equal(response.status, 401);
+
+    response = await platform.patch(
+      '/api/platform/companies/' + companyId + '/admins/' + initialAdminId,
+      { active: false }
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    response = await platform.patch(
+      '/api/platform/companies/' + companyId + '/admins/' + automaticId,
+      { active: false }
+    );
+    assert.equal(response.status, 409, JSON.stringify(response.data));
+    assert.equal(response.data.code, 'last_admin');
+
+    response = await platform.patch(
+      '/api/platform/companies/' + companyId + '/admins/' + operatorId,
+      { active: true }
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+
+    const audits = await ctx.app.db.prepare(
+      'SELECT action FROM platform_audit WHERE company_id = ?'
+    ).all(companyId);
+    const actions = audits.map((row) => row.action);
+    assert.ok(actions.includes('company_admin.created'));
+    assert.ok(actions.includes('company_admin.password_changed'));
+    assert.ok(actions.includes('company_admin.deactivated'));
+    assert.ok(actions.includes('company_admin.reactivated'));
+  } finally {
+    await ctx.close();
+  }
+});

@@ -1,6 +1,6 @@
 /* Service worker de Tlapo.
    Si cambias archivos de la interfaz, sube CACHE_VERSION para forzar la actualización. */
-const CACHE_VERSION = 'tlapo-v19';
+const CACHE_VERSION = 'tlapo-v20';
 
 const SHELL = [
   '/',

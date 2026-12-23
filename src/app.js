@@ -278,7 +278,7 @@ async function createApplication(options = {}) {
       const token = cookies.rc_admin;
       const session = await auth.findSession(db, token, req.company.id);
       if (!session || session.user_type !== 'admin') return null;
-      const admin = await db.prepare('SELECT id, username FROM admins WHERE company_id = ? AND id = ?').get(req.company.id, session.user_id);
+      const admin = await db.prepare('SELECT id, username FROM admins WHERE company_id = ? AND id = ? AND active = 1').get(req.company.id, session.user_id);
       if (!admin) return null;
       return { admin, session, token };
     }
@@ -663,7 +663,7 @@ async function createApplication(options = {}) {
 
     const COMPANY_SELECT = `
       SELECT c.*,
-        (SELECT username FROM admins a WHERE a.company_id = c.id ORDER BY a.id ASC LIMIT 1) AS primary_admin_username,
+        (SELECT username FROM admins a WHERE a.company_id = c.id ORDER BY a.active DESC, a.id ASC LIMIT 1) AS primary_admin_username,
         (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id) AS employee_count,
         (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id AND e.active = 1) AS active_employee_count,
         (SELECT COUNT(*) FROM punches p WHERE p.company_id = c.id) AS punch_count
@@ -873,7 +873,7 @@ async function createApplication(options = {}) {
       let valid = false;
       if (admin) valid = await auth.verifySecretAsync(password, admin.password_hash);
       else await auth.verifyDummyAsync(password);
-      if (!valid) {
+      if (!valid || (admin && !admin.active)) {
         limiter.recordFailure(key);
         await domain.writeAudit(db, {
           companyId: company.id,
@@ -881,7 +881,7 @@ async function createApplication(options = {}) {
           action: 'auth.login.failed',
           entity: 'admin',
           entityId: admin ? admin.id : username,
-          details: { role: 'admin', username },
+          details: { role: 'admin', username, inactive: !!(admin && !admin.active) },
           ip,
           at: currentMs()
         });
@@ -2574,6 +2574,201 @@ async function createApplication(options = {}) {
       };
     }
 
+    function platformCompanyAdminView(row) {
+      return {
+        id: row.id,
+        companyId: row.company_id,
+        username: row.username,
+        active: !!row.active,
+        createdAt: row.created_at
+      };
+    }
+
+    async function platformCompanyForAdmins(companyId) {
+      const company = await db.prepare(
+        'SELECT id, slug, name, active FROM companies WHERE id = ?'
+      ).get(companyId);
+      if (!company) throw new HttpError(404, 'not_found', 'Empresa no encontrada');
+      return company;
+    }
+
+    async function platformListCompanyAdmins(req, params) {
+      await requirePlatformAdmin(req);
+      const companyId = parseId(params.id);
+      if (!companyId) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      const company = await platformCompanyForAdmins(companyId);
+      const rows = await db.prepare(
+        'SELECT id, company_id, username, active, created_at FROM admins WHERE company_id = ? ORDER BY active DESC, id ASC'
+      ).all(companyId);
+      return {
+        status: 200,
+        body: {
+          company: {
+            id: company.id,
+            slug: company.slug,
+            name: company.name,
+            active: !!company.active
+          },
+          admins: rows.map(platformCompanyAdminView)
+        }
+      };
+    }
+
+    async function platformCreateCompanyAdmin(req, params, body) {
+      const context = await requirePlatformAdmin(req);
+      const companyId = parseId(params.id);
+      if (!companyId) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
+      const company = await platformCompanyForAdmins(companyId);
+      const username = textField(body.username, 'El usuario', { max: 32 });
+      if (!ADMIN_USERNAME_RE.test(username)) {
+        throw new HttpError(400, 'invalid', 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
+      }
+      let password = typeof body.password === 'string' ? body.password : '';
+      const generated = !password;
+      if (!password) password = generatePassword();
+      if (!validators.isValidPassword(password)) {
+        throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+      }
+      const nowMs = currentMs();
+      let created;
+      try {
+        const inserted = await db.prepare(
+          'INSERT INTO admins (company_id, username, password_hash, created_at) VALUES (?,?,?,?) RETURNING id, company_id, username, active, created_at'
+        ).run(companyId, username, auth.hashSecret(password), nowMs);
+        created = platformCompanyAdminView(inserted.rows[0]);
+      } catch (error) {
+        if (error && error.code === '23505') {
+          throw new HttpError(409, 'duplicate', 'Ya existe un administrador con ese usuario en la empresa');
+        }
+        throw error;
+      }
+      await writePlatformAudit({
+        actorId: context.admin.id,
+        actorLabel: context.admin.username,
+        action: 'company_admin.created',
+        companyId,
+        details: { targetId: created.id, username, generated },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return {
+        status: 201,
+        body: {
+          admin: created,
+          company: { id: company.id, slug: company.slug, name: company.name },
+          generatedPassword: generated ? password : null
+        }
+      };
+    }
+
+    async function platformUpdateCompanyAdmin(req, params, body) {
+      const context = await requirePlatformAdmin(req);
+      const companyId = parseId(params.id);
+      const adminId = parseId(params.adminId);
+      if (!companyId || !adminId) throw new HttpError(400, 'invalid', 'Administrador inválido');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new HttpError(400, 'invalid', 'El cuerpo debe ser un objeto');
+      }
+      const hasPassword = Object.prototype.hasOwnProperty.call(body, 'password');
+      const hasActive = Object.prototype.hasOwnProperty.call(body, 'active');
+      if (!hasPassword && !hasActive) {
+        throw new HttpError(400, 'invalid', 'Indica qué deseas cambiar');
+      }
+      let password = null;
+      let generated = false;
+      if (hasPassword) {
+        if (typeof body.password !== 'string') {
+          throw new HttpError(400, 'invalid', 'La contraseña debe ser texto');
+        }
+        password = body.password;
+        if (!password) {
+          password = generatePassword();
+          generated = true;
+        }
+        if (!validators.isValidPassword(password)) {
+          throw new HttpError(400, 'invalid', 'La contraseña debe tener al menos 10 caracteres');
+        }
+      }
+      if (hasActive && typeof body.active !== 'boolean') {
+        throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+      }
+      await platformCompanyForAdmins(companyId);
+      const result = await db.tx(async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_company_admins'))");
+        const target = await tx.prepare(
+          'SELECT id, company_id, username, active, created_at FROM admins WHERE id = ? AND company_id = ?'
+        ).get(adminId, companyId);
+        if (!target) throw new HttpError(404, 'not_found', 'Administrador de empresa no encontrado');
+        const updates = [];
+        const values = [];
+        const events = [];
+        const nextActive = hasActive ? (body.active ? 1 : 0) : target.active;
+        if (hasPassword) {
+          updates.push('password_hash = ?');
+          values.push(auth.hashSecret(password));
+          events.push({
+            action: 'company_admin.password_changed',
+            details: { targetId: target.id, username: target.username, generated }
+          });
+        }
+        if (hasActive && nextActive !== target.active) {
+          if (!nextActive) {
+            const activeCount = Number(
+              (await tx.prepare('SELECT COUNT(*) AS n FROM admins WHERE company_id = ? AND active = 1').get(companyId)).n
+            );
+            if (activeCount <= 1) {
+              throw new HttpError(409, 'last_admin', 'La empresa debe conservar al menos un administrador activo');
+            }
+          }
+          updates.push('active = ?');
+          values.push(nextActive);
+          events.push({
+            action: nextActive ? 'company_admin.reactivated' : 'company_admin.deactivated',
+            details: { targetId: target.id, username: target.username }
+          });
+        }
+        if (!updates.length) {
+          return { admin: platformCompanyAdminView(target), generatedPassword: null, events: [] };
+        }
+        await tx.prepare(
+          'UPDATE admins SET ' + updates.join(', ') + ' WHERE id = ? AND company_id = ?'
+        ).run(...values, target.id, companyId);
+        if (hasPassword || nextActive === 0) {
+          await auth.destroySessionsForUser(tx, {
+            companyId,
+            userType: 'admin',
+            userId: target.id
+          });
+        }
+        const updated = await tx.prepare(
+          'SELECT id, company_id, username, active, created_at FROM admins WHERE id = ? AND company_id = ?'
+        ).get(target.id, companyId);
+        return {
+          admin: platformCompanyAdminView(updated),
+          generatedPassword: generated ? password : null,
+          events
+        };
+      });
+      for (const event of result.events) {
+        await writePlatformAudit({
+          actorId: context.admin.id,
+          actorLabel: context.admin.username,
+          action: event.action,
+          companyId,
+          details: event.details,
+          ip: clientIp(req),
+          at: currentMs()
+        });
+      }
+      return {
+        status: 200,
+        body: {
+          admin: result.admin,
+          generatedPassword: result.generatedPassword || null
+        }
+      };
+    }
+
     async function platformDomainCheck(req, url) {
       if (!config.domainCheckHost || normalizeHostHeader(req.headers.host) !== config.domainCheckHost) {
         throw new HttpError(404, 'not_found', 'Ruta no encontrada');
@@ -3005,8 +3200,11 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/platform/companies'), scope: 'platform', handler: async (ctx) => platformCreateCompany(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id'), scope: 'platform', handler: async (ctx) => platformUpdateCompany(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/logo'), scope: 'platform', handler: async (ctx) => platformCompanyLogo(ctx.req, ctx.res, ctx.params) },
-      { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/channels'), scope: 'platform', handler: async (ctx) => platformGetChannels(ctx.req, ctx.params) },
-      { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id/channels/:channel'), scope: 'platform', handler: async (ctx) => platformUpdateChannel(ctx.req, ctx.params, await readJson(ctx.req)) }
+        { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/channels'), scope: 'platform', handler: async (ctx) => platformGetChannels(ctx.req, ctx.params) },
+        { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id/channels/:channel'), scope: 'platform', handler: async (ctx) => platformUpdateChannel(ctx.req, ctx.params, await readJson(ctx.req)) },
+        { method: 'GET', pattern: compilePattern('/api/platform/companies/:id/admins'), scope: 'platform', handler: async (ctx) => platformListCompanyAdmins(ctx.req, ctx.params) },
+        { method: 'POST', pattern: compilePattern('/api/platform/companies/:id/admins'), scope: 'platform', handler: async (ctx) => platformCreateCompanyAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },
+        { method: 'PATCH', pattern: compilePattern('/api/platform/companies/:id/admins/:adminId'), scope: 'platform', handler: async (ctx) => platformUpdateCompanyAdmin(ctx.req, ctx.params, await readJson(ctx.req)) }
     ];
 
     /* ---------- static ---------- */
