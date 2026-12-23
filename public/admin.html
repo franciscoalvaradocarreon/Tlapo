@@ -507,5 +507,19 @@
       </div>
     </form>
   </dialog>
+
+  <dialog class="modal" id="revoke-links-dialog" aria-labelledby="revoke-links-title">
+    <div class="modal-head">
+      <h2 id="revoke-links-title">Desvincular canales</h2>
+      <p id="revoke-links-sub"></p>
+    </div>
+    <div class="modal-body">
+      <p class="notice">Se eliminarán los vínculos de WhatsApp y Telegram, además de los códigos de vinculación pendientes de este empleado. Para volver a usar mensajería, tendrá que vincularse de nuevo desde la app.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cancelar</button>
+      <button class="btn btn-danger" id="revoke-links-confirm" type="button">Desvincular canales</button>
+    </div>
+  </dialog>
 </body>
 </html>

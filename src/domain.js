@@ -26,6 +26,7 @@ function adminEmployee(row) {
     phone: row.phone || '',
     active: !!row.active,
     telegramLinked: !!row.telegram_linked,
+    channelLinked: !!row.channel_linked,
     createdAt: row.created_at,
     deactivatedAt: row.deactivated_at || null
   };

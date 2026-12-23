@@ -2297,3 +2297,95 @@ test('RLS: aislamiento por company_id y contexto de plataforma', async () => {
     await ctx.close();
   }
 });
+
+test('empleados: revocación de vínculos de mensajería', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    const created = await createCompany(platform, {
+      name: 'Links Demo',
+      slug: 'links-demo',
+      adminUsername: 'linksadmin',
+      adminPassword: 'LinksAdmin-2026!',
+      legalName: 'Links Demo, S.A. de C.V.',
+      legalAddress: 'Calle Enlaces 1, Ciudad de México',
+      privacyContactName: 'Privacidad Links',
+      privacyEmail: 'privacidad@links-demo.mx',
+      arcoContact: 'privacidad@links-demo.mx'
+    });
+    const admin = await loginCompanyAdmin(ctx, created);
+    const employee = await createEmployee(admin, {
+      code: '901',
+      name: 'Empleado Vínculos',
+      pin: '1234'
+    });
+    const companyId = created.company.id;
+    const now = ctx.clock.now;
+
+    async function seedLinks() {
+      await ctx.app.db.prepare(
+        'DELETE FROM channel_link_tokens WHERE company_id = ? AND employee_id = ?'
+      ).run(companyId, employee.id);
+      await ctx.app.db.prepare(
+        'DELETE FROM channel_links WHERE company_id = ? AND employee_id = ?'
+      ).run(companyId, employee.id);
+      await ctx.app.db.prepare(
+        'DELETE FROM telegram_links WHERE company_id = ? AND employee_id = ?'
+      ).run(companyId, employee.id);
+      await ctx.app.db.prepare(
+        'INSERT INTO channel_link_tokens (token_hash, channel, company_id, employee_id, created_at, expires_at, used_at) VALUES (?,?,?,?,?,?,?)'
+      ).run('link-token-hash', 'whatsapp', companyId, employee.id, now, now + 60000, null);
+      await ctx.app.db.prepare(
+        'INSERT INTO channel_links (channel, external_id, company_id, employee_id, active, linked_at, last_used_at) VALUES (?,?,?,?,?,?,?)'
+      ).run('whatsapp', 'link-external-1', companyId, employee.id, 1, now, now);
+      await ctx.app.db.prepare(
+        'INSERT INTO telegram_links (company_id, chat_id, employee_id, linked_at) VALUES (?,?,?,?)'
+      ).run(companyId, 'link-chat-1', employee.id, now);
+    }
+
+    async function counts() {
+      const tokens = await ctx.app.db.prepare(
+        'SELECT COUNT(*)::int AS n FROM channel_link_tokens WHERE company_id = ? AND employee_id = ?'
+      ).get(companyId, employee.id);
+      const channelLinks = await ctx.app.db.prepare(
+        'SELECT COUNT(*)::int AS n FROM channel_links WHERE company_id = ? AND employee_id = ?'
+      ).get(companyId, employee.id);
+      const telegramLinks = await ctx.app.db.prepare(
+        'SELECT COUNT(*)::int AS n FROM telegram_links WHERE company_id = ? AND employee_id = ?'
+      ).get(companyId, employee.id);
+      return { tokens: tokens.n, channelLinks: channelLinks.n, telegramLinks: telegramLinks.n };
+    }
+
+    await seedLinks();
+    let response = await admin.patch('/api/admin/employees/' + employee.id, { active: false });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(await counts(), { tokens: 0, channelLinks: 0, telegramLinks: 0 });
+
+    // Un vínculo viejo que exista al reactivar tampoco debe sobrevivir.
+    await seedLinks();
+    response = await admin.patch('/api/admin/employees/' + employee.id, { active: true });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(await counts(), { tokens: 0, channelLinks: 0, telegramLinks: 0 });
+
+    await seedLinks();
+    response = await admin.patch('/api/admin/employees/' + employee.id, { pin: '2468' });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(await counts(), { tokens: 0, channelLinks: 0, telegramLinks: 0 });
+
+    await seedLinks();
+    response = await admin.patch('/api/admin/employees/' + employee.id, { phone: '5599999999' });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(await counts(), { tokens: 0, channelLinks: 0, telegramLinks: 0 });
+
+    await seedLinks();
+    response = await admin.get('/api/admin/employees');
+    assert.equal(response.data.employees[0].channelLinked, true);
+    assert.equal(response.data.employees[0].telegramLinked, true);
+    response = await admin.post('/api/admin/employees/' + employee.id + '/revoke-links');
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.deepEqual(response.data.revoked, { tokens: 1, channelLinks: 1, telegramLinks: 1 });
+    assert.deepEqual(await counts(), { tokens: 0, channelLinks: 0, telegramLinks: 0 });
+  } finally {
+    await ctx.close();
+  }
+});

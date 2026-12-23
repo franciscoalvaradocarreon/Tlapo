@@ -18,7 +18,8 @@
     channels: null,
     channelBusy: false,
     weekSeq: 0,
-    voidPunchId: null
+    voidPunchId: null,
+    revokeLinksEmployee: null
   };
 
   var ACTION_LABELS = {
@@ -29,6 +30,7 @@
     'employee.created': 'Empleado creado',
     'employee.updated': 'Empleado actualizado',
     'employee.pin_changed': 'PIN actualizado',
+    'employee.channels_revoked': 'Vínculos de mensajería revocados',
     'punch.created': 'Marca registrada',
     'punch.created_manual': 'Marca manual agregada',
     'punch.voided': 'Marca anulada',
@@ -454,13 +456,17 @@
       } else {
         phone = '<span class="muted">Sin teléfono</span>';
       }
+      var actions = '<button class="row-action" type="button" data-edit-employee="' + emp.id + '">Editar</button>';
+      if (emp.channelLinked || emp.telegramLinked) {
+        actions += ' <button class="row-action" type="button" data-revoke-links="' + emp.id + '">Desvincular</button>';
+      }
       return '<tr>' +
         '<td class="tbl-date">' + escapeHtml(emp.code) + '</td>' +
         '<td class="tbl-employee">' + escapeHtml(emp.name) + '</td>' +
         '<td>' + (emp.role ? escapeHtml(emp.role) : '<span class="muted">—</span>') + '</td>' +
         '<td>' + phone + '</td>' +
         '<td><span class="status ' + (emp.active ? 'ok' : 'pending') + '">' + (emp.active ? 'Activo' : 'Inactivo') + '</span></td>' +
-        '<td><button class="row-action" type="button" data-edit-employee="' + emp.id + '">Editar</button></td>' +
+        '<td>' + actions + '</td>' +
         '</tr>';
     }).join('');
     wrap.innerHTML = '<table class="data-table">' +
@@ -530,6 +536,31 @@
       setError('emp-error', error.message || 'No se pudo guardar el empleado');
     } finally {
       saveButton.disabled = false;
+    }
+  }
+
+  function openRevokeLinksDialog(employee) {
+    state.revokeLinksEmployee = employee;
+    $('revoke-links-sub').textContent = 'Empleado: ' + employee.name + ' (' + employee.code + ')';
+    $('revoke-links-confirm').disabled = false;
+    openDialog('revoke-links-dialog');
+  }
+
+  async function revokeLinks() {
+    var employee = state.revokeLinksEmployee;
+    if (!employee) return;
+    var button = $('revoke-links-confirm');
+    button.disabled = true;
+    try {
+      await RC.api.post('/api/admin/employees/' + encodeURIComponent(employee.id) + '/revoke-links');
+      closeDialog('revoke-links-dialog');
+      RC.toast('Vínculos de mensajería revocados');
+      await loadEmployees();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron revocar los vínculos', 'error');
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -995,10 +1026,17 @@
         if ('phone' in d) parts.push('Teléfono');
         if (d.pinReset) parts.push('PIN restablecido');
         if ('active' in d) parts.push(d.active ? 'Activado' : 'Desactivado');
+        if (d.channelsRevoked) parts.push('Vínculos de mensajería revocados');
         return parts.join(' · ') || 'Cambios';
       }
       case 'employee.pin_changed':
         return d.selfService ? 'Cambio desde la app' : 'Restablecido por administración';
+      case 'employee.channels_revoked':
+        return [
+          'Canales: ' + (d.channelLinks || 0),
+          'Telegram: ' + (d.telegramLinks || 0),
+          'Códigos: ' + (d.tokens || 0)
+        ].join(' · ');
       case 'report.accepted':
         return ['Semana del ' + RC.time.keyDateLabel(d.weekStart), RC.time.formatHours(d.totalMs || 0)].join(' · ');
       case 'auth.login.failed':
@@ -1142,6 +1180,12 @@
     $('add-employee-btn').addEventListener('click', function () { openEmployeeDialog(null); });
     $('employee-form').addEventListener('submit', saveEmployee);
     $('employees-table').addEventListener('click', function (event) {
+      var revokeButton = event.target.closest('[data-revoke-links]');
+      if (revokeButton) {
+        var toRevoke = state.employees.find(function (e) { return String(e.id) === String(revokeButton.dataset.revokeLinks); });
+        if (toRevoke) openRevokeLinksDialog(toRevoke);
+        return;
+      }
       var button = event.target.closest('[data-edit-employee]');
       if (!button) return;
       var employee = state.employees.find(function (e) { return String(e.id) === String(button.dataset.editEmployee); });
@@ -1168,6 +1212,10 @@
 
     $('refresh-audit-btn').addEventListener('click', loadAudit);
     $('password-form').addEventListener('submit', savePassword);
+    $('revoke-links-confirm').addEventListener('click', revokeLinks);
+    $('revoke-links-dialog').addEventListener('close', function () {
+      state.revokeLinksEmployee = null;
+    });
 
     document.querySelectorAll('dialog [data-close]').forEach(function (button) {
       button.addEventListener('click', function () {

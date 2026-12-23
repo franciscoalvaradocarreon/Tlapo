@@ -554,7 +554,7 @@ async function createApplication(options = {}) {
 
     async function adminEmployeeView(companyId, id) {
       const row = await db.prepare(
-        'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked FROM employees e WHERE e.company_id = ? AND e.id = ?'
+          'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? AND e.id = ?'
       ).get(companyId, id);
       return domain.adminEmployee(row);
     }
@@ -1297,7 +1297,7 @@ async function createApplication(options = {}) {
       const company = req.company;
       await requireAdmin(req);
       const rows = await db.prepare(
-        'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked FROM employees e WHERE e.company_id = ? ORDER BY e.active DESC, LOWER(e.name) ASC, e.id ASC'
+          'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? ORDER BY e.active DESC, LOWER(e.name) ASC, e.id ASC'
       ).all(company.id);
       return { status: 200, body: { employees: rows.map(domain.adminEmployee) } };
     }
@@ -1515,6 +1515,7 @@ async function createApplication(options = {}) {
       const updates = [];
       const paramsList = [];
       const auditChanges = {};
+      let phoneChanged = false;
 
       if (Object.prototype.hasOwnProperty.call(body, 'name')) {
         const name = textField(body.name, 'El nombre', { max: 80 });
@@ -1526,6 +1527,7 @@ async function createApplication(options = {}) {
       }
       if (Object.prototype.hasOwnProperty.call(body, 'phone')) {
         const phone = optionalPhone(body.phone, row.phone, company.country);
+        phoneChanged = phone !== (row.phone || null);
         if (phone) {
           const dup = await db.prepare('SELECT id FROM employees WHERE company_id = ? AND phone = ? AND id <> ?').get(company.id, phone, id);
           if (dup) throw new HttpError(409, 'duplicate_phone', 'Ese teléfono ya está registrado para otro empleado');
@@ -1562,6 +1564,12 @@ async function createApplication(options = {}) {
         });
         auditChanges.sessionsRevoked = true;
       }
+      if (auditChanges.pinReset || activeChanged || phoneChanged) {
+        auditChanges.channelsRevoked = await channelLinking.revokeEmployeeLinks(db, {
+          companyId: company.id,
+          employeeId: id
+        });
+      }
       await domain.writeAudit(db, {
         companyId: company.id,
         actorType: 'admin',
@@ -1575,6 +1583,40 @@ async function createApplication(options = {}) {
         at: currentMs()
       });
       return { status: 200, body: { employee: await adminEmployeeView(company.id, id) } };
+    }
+
+    async function adminRevokeEmployeeLinks(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de empleado inválido');
+      const employee = await db.prepare(
+        'SELECT id, code, name FROM employees WHERE company_id = ? AND id = ?'
+      ).get(company.id, id);
+      if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+      const revoked = await channelLinking.revokeEmployeeLinks(db, {
+        companyId: company.id,
+        employeeId: id
+      });
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'employee.channels_revoked',
+        entity: 'employee',
+        entityId: id,
+        details: Object.assign({ manual: true }, revoked),
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          revoked: revoked,
+          employee: await adminEmployeeView(company.id, id)
+        }
+      };
     }
 
     async function adminCreateManualPunch(req, body) {
@@ -2923,8 +2965,9 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/kiosk/punch'), scope: 'tenant', handler: async (ctx) => kioskPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/week'), scope: 'tenant', handler: async (ctx) => adminWeek(ctx.req, ctx.url) },
       { method: 'GET', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminEmployees(ctx.req) },
-      { method: 'POST', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminCreateEmployee(ctx.req, await readJson(ctx.req)) },
-      { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
+        { method: 'POST', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminCreateEmployee(ctx.req, await readJson(ctx.req)) },
+        { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
+        { method: 'POST', pattern: compilePattern('/api/admin/employees/:id/revoke-links'), scope: 'tenant', handler: async (ctx) => adminRevokeEmployeeLinks(ctx.req, ctx.params) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches'), scope: 'tenant', handler: async (ctx) => adminCreateManualPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/void'), scope: 'tenant', handler: async (ctx) => adminVoidPunch(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/audit'), scope: 'tenant', handler: async (ctx) => adminAudit(ctx.req, ctx.url) },

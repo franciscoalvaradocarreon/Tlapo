@@ -130,6 +130,27 @@ async function cleanupExpiredTokens(db, now = Date.now()) {
   await db.prepare('DELETE FROM channel_link_tokens WHERE expires_at < ?').run(now);
 }
 
+async function revokeEmployeeLinks(db, options) {
+  const { companyId, employeeId } = options || {};
+  if (!companyId || !employeeId) throw new Error('Empleado inválido');
+  return db.tx(async (tx) => {
+    const tokens = await tx.prepare(
+      'DELETE FROM channel_link_tokens WHERE company_id = ? AND employee_id = ? RETURNING token_hash'
+    ).all(companyId, employeeId);
+    const channelLinks = await tx.prepare(
+      'DELETE FROM channel_links WHERE company_id = ? AND employee_id = ? RETURNING channel'
+    ).all(companyId, employeeId);
+    const telegramLinks = await tx.prepare(
+      'DELETE FROM telegram_links WHERE company_id = ? AND employee_id = ? RETURNING chat_id'
+    ).all(companyId, employeeId);
+    return {
+      channelLinks: channelLinks.length,
+      telegramLinks: telegramLinks.length,
+      tokens: tokens.length
+    };
+  });
+}
+
 module.exports = {
   TOKEN_TTL_MS,
   hashToken,
@@ -138,5 +159,6 @@ module.exports = {
   consumeToken,
   getActiveContext,
   listEmployeeLinks,
-  cleanupExpiredTokens
+  cleanupExpiredTokens,
+  revokeEmployeeLinks
 };
