@@ -361,6 +361,11 @@
             <input class="input" id="company-admin-password" type="password" autocomplete="new-password" placeholder="Opcional">
           </label>
         </div>
+        <label class="field" for="company-admin-email">
+          <span class="field-label">Correo del administrador</span>
+          <input class="input" id="company-admin-email" type="email" maxlength="254" autocomplete="email" placeholder="admin@empresa.mx" required>
+          <span class="field-hint">Lo usaremos para enviar enlaces de recuperación de contraseña.</span>
+        </label>
         <p class="field-hint">La contraseña debe tener al menos 10 caracteres. Si la dejas vacía se generará una y se mostrará una sola vez.</p>
         <p class="field-hint">Estos datos aparecen en el aviso de privacidad de la empresa. El contacto ARCO es opcional; si queda vacío se usará el correo de contacto.</p>
         <div class="form-grid form-grid-2">
@@ -492,6 +497,7 @@
           <thead>
             <tr>
               <th scope="col">Usuario</th>
+              <th scope="col">Correo</th>
               <th scope="col">Estado</th>
               <th scope="col">Alta</th>
               <th scope="col">Acciones</th>
@@ -521,6 +527,11 @@
         <label class="field" for="company-admin-new-username">
           <span class="field-label">Usuario</span>
           <input class="input" id="company-admin-new-username" maxlength="32" autocomplete="off" placeholder="Ej. operador" required>
+        </label>
+        <label class="field" for="company-admin-new-email">
+          <span class="field-label">Correo electrónico</span>
+          <input class="input" id="company-admin-new-email" type="email" maxlength="254" autocomplete="email" placeholder="operador@empresa.mx" required>
+          <span class="field-hint">Lo usaremos para enviar enlaces de recuperación de contraseña.</span>
         </label>
         <label class="field" for="company-admin-new-password">
           <span class="field-label">Contraseña</span>
@@ -553,6 +564,27 @@
       <div class="modal-foot">
         <button class="btn" type="button" data-close>Cancelar</button>
         <button class="btn btn-primary" id="company-admin-password-submit" type="submit">Actualizar contraseña</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="company-admin-email-dialog" aria-labelledby="company-admin-email-title">
+    <form id="company-admin-email-form" novalidate>
+      <div class="modal-head">
+        <h2 id="company-admin-email-title">Correo del administrador</h2>
+        <p id="company-admin-email-sub"></p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="company-admin-edit-email">
+          <span class="field-label">Correo electrónico</span>
+          <input class="input" id="company-admin-edit-email" type="email" maxlength="254" autocomplete="email" placeholder="admin@empresa.mx" required>
+        </label>
+        <p class="field-hint">Lo usaremos para enviar enlaces de recuperación de contraseña.</p>
+        <p class="form-error" id="company-admin-email-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="company-admin-email-submit" type="submit">Guardar correo</button>
       </div>
     </form>
   </dialog>

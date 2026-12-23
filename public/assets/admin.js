@@ -37,6 +37,8 @@
     'report.accepted': 'Reporte semanal aceptado',
     'export.csv': 'Exportación CSV',
     'admin.password_changed': 'Contraseña actualizada',
+    'admin.password_reset_requested': 'Enlace de recuperación solicitado',
+    'admin.password_reset': 'Contraseña restablecida por correo',
     'site.created': 'Ubicación creada',
     'site.updated': 'Ubicación actualizada',
     'settings.updated': 'Preferencia actualizada',
@@ -1068,6 +1070,10 @@
         ].filter(Boolean).join(' · ');
       case 'admin.password_changed':
         return 'Contraseña actualizada';
+      case 'admin.password_reset_requested':
+        return d.username ? 'Cuenta: ' + d.username : 'Enlace enviado por correo';
+      case 'admin.password_reset':
+        return 'Restablecida desde el enlace enviado por correo';
       case 'auth.login':
       case 'auth.logout':
         return d.role === 'admin' ? 'Administración' : d.role === 'employee' ? 'Empleado' : '';

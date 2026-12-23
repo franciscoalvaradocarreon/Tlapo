@@ -39,6 +39,13 @@ function isValidPlatformPassword(value) {
     /[^A-Za-z0-9]/.test(value);
 }
 
+function normalizeEmail(value) {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
+}
+
 function cleanText(value, maxLength = 200) {
   if (value === null || value === undefined) return '';
   return String(value).trim().slice(0, maxLength);
@@ -81,6 +88,7 @@ module.exports = {
   isValidPin,
   isValidPassword,
   isValidPlatformPassword,
+  normalizeEmail,
   cleanText,
   MAX_LOGO_BYTES,
   normalizeLogoDataUrl

@@ -22,6 +22,7 @@ test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
   await page.locator('#company-timezone').fill('America/Mexico_City');
   await page.locator('#company-country').fill('MX');
   await page.locator('#company-admin-username').fill('admin');
+  await page.locator('#company-admin-email').fill('admin@e2e.mx');
   await page.locator('#company-admin-password').fill('E2eEmpresa-2026!');
   await page.locator('#company-legal-name').fill('Empresa E2E, S.A. de C.V.');
   await page.locator('#company-legal-address').fill('Av. Reforma 1, Ciudad de México');
@@ -34,6 +35,19 @@ test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
   await expect(page.locator('#credentials-url')).toContainText(slug);
   await page.locator('#credentials-close').click();
   await expect(page.locator('#companies-body')).toContainText('Empresa E2E');
+
+  const companyRow = page.locator('#companies-body tr', { hasText: 'Empresa E2E' });
+  await expect(companyRow).toContainText(slug);
+  await companyRow.locator('button[data-action="admins"]').click();
+  await expect(page.locator('#company-admins-dialog')).toBeVisible();
+  await expect(page.locator('#company-admins-body')).toContainText('admin@e2e.mx');
+
+  await page.locator('#company-admins-body button[data-action="email"]').click();
+  await expect(page.locator('#company-admin-email-dialog')).toBeVisible();
+  await page.locator('#company-admin-edit-email').fill('admin.actualizado@e2e.mx');
+  await page.locator('#company-admin-email-submit').click();
+  await expect(page.locator('#company-admin-email-dialog')).toBeHidden();
+  await expect(page.locator('#company-admins-body')).toContainText('admin.actualizado@e2e.mx');
 });
 
 test('plataforma: rechaza credenciales incorrectas', async ({ page }) => {

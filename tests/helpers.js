@@ -175,6 +175,7 @@ async function startApp(overrides) {
   };
   const whatsappSent = [];
   const telegramSent = [];
+  const sentEmails = [];
 
   const appOptions = Object.assign({
     port: 0,
@@ -191,6 +192,12 @@ async function startApp(overrides) {
     cookieSecure: false,
     now: () => clock.now
   }, opts);
+  if (typeof appOptions.sendMail !== 'function') {
+    appOptions.sendMail = async (message) => {
+      sentEmails.push(message);
+      return { accepted: [message.to], rejected: [] };
+    };
+  }
   appOptions.whatsapp = Object.assign({
     send: async (to, text) => {
       whatsappSent.push({ to: to, text: text });
@@ -230,6 +237,7 @@ async function startApp(overrides) {
     clock: clock,
     whatsappSent: whatsappSent,
     telegramSent: telegramSent,
+    sentEmails: sentEmails,
     client(host) {
       return makeClient(port, host || BASE_DOMAIN);
     },
@@ -254,6 +262,7 @@ function companyPayload(overrides) {
     name: 'Empresa Demo',
     slug: 'demo',
     adminUsername: COMPANY_ADMIN,
+    adminEmail: 'admin@demo.mx',
     adminPassword: COMPANY_ADMIN_PASSWORD,
     legalName: 'Empresa Demo, S.A. de C.V.',
     legalAddress: 'Av. Reforma 1, Ciudad de México',

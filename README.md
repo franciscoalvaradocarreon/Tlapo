@@ -75,7 +75,7 @@ Las portadas de acceso usan una tarjeta de checado con reloj vivo en la empresa 
 En el panel de plataforma:
 
 - **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
-- **Accesos**: cada alta crea el primer administrador de la empresa. Si no capturas contraseña, se genera y se muestra una vez. Desde **Empresas → Administradores** la plataforma puede agregar más administradores, restablecer su contraseña y desactivarlos o reactivarlos.
+- **Accesos**: cada alta crea el primer administrador de la empresa con su correo electrónico. Si no capturas contraseña, se genera y se muestra una vez. Desde **Empresas → Administradores** la plataforma puede agregar más administradores, registrar o cambiar su correo, restablecer su contraseña y desactivarlos o reactivarlos.
 - **Superadministradores**: lista de cuentas con acceso a la plataforma. Permite crear cuentas, editar el usuario, restablecer la contraseña (mostrada una sola vez si se genera), desactivar y reactivar. La baja es lógica, conserva el historial y cierra las sesiones activas; la cuenta propia no se puede desactivar. Todas las cuentas comparten el mismo acceso de superadministración.
 - **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
 - **Canales por empresa**: captura de credenciales propias, selección del origen y del modo de Telegram (`polling` o `webhook`), activación y modo de prueba. Las credenciales se cifran con AES-256-GCM usando `APP_ENCRYPTION_KEY`; la interface no vuelve a mostrarlas y la API nunca las devuelve.
@@ -92,6 +92,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
 - **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.
 - **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones.
+- **Acceso de administración**: si el administrador olvidó su contraseña, desde la pantalla de acceso de la empresa puede usar **¿Olvidaste tu contraseña?**. Se envía a su correo registrado un enlace de un solo uso que caduca en `PASSWORD_RESET_MINUTES` minutos; al guardar la nueva contraseña se cierran sus sesiones abiertas. La plataforma también puede restablecerla desde **Empresas → Administradores → Cambiar contraseña**.
 
 ### Empleado y kiosco
 
@@ -168,6 +169,12 @@ Copia `.env.example` y ajusta:
 | `TRUST_PROXY` | `1` detrás de un proxy confiable | `0` |
 | `ADMIN_BACKDATE_DAYS` | Días hacia atrás para marcas manuales | `90` |
 | `AUTH_MAX_FAILURES` / `AUTH_WINDOW_MINUTES` | Límite de intentos fallidos | `10` / `15` |
+| `PASSWORD_RESET_MINUTES` | Vigencia del enlace de recuperación de contraseña | `30` |
+| `SMTP_HOST` | Servidor SMTP para enviar los enlaces de recuperación | vacío |
+| `SMTP_PORT` | Puerto SMTP | `587` |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | Credenciales SMTP | vacío |
+| `SMTP_FROM` | Remitente de los correos | usuario SMTP |
+| `SMTP_SECURE` / `SMTP_STARTTLS` | `1` para TLS directo / `1` para STARTTLS en el puerto 587 | `0` / `1` |
 | `TEST_DATABASE_URL` | Base separada para pruebas | — |
 | `PG_DUMP` | Ruta a `pg_dump` si no está en PATH | se autodetecta |
 
@@ -177,10 +184,12 @@ Copia `.env.example` y ajusta:
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
+Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas credenciales del SMTP compartido de SIH/Tum (Gmail: `smtp.gmail.com`, puerto `587`, usuario y contraseña de aplicación, mismo correo como remitente). Si `SMTP_HOST` está vacío, la aplicación arranca sin envío de correos y el endpoint de recuperación responde que no está disponible. Las contraseñas SMTP nunca se guardan en la base.
+
 ## Base de datos
 
 - `companies` define cada empresa (`slug`, nombre, nombre corto, logo, zona horaria, país, estado). El logo se guarda como data URL validada en la base y se sirve por `/api/company/logo`; el kiosco obtiene el nombre corto por `/api/kiosk/branding`.
-- Las tablas de negocio (`admins`, `employees`, `sites`, `settings`, `punches`, `acceptances`, `audit_log`, `sessions`, `whatsapp_*`, `telegram_*`) llevan `company_id`.
+- Las tablas de negocio (`admins`, `employees`, `sites`, `settings`, `punches`, `acceptances`, `audit_log`, `sessions`, `whatsapp_*`, `telegram_*`) llevan `company_id`. `admins.email` guarda el correo para recuperación; los enlaces de recuperación se guardan como hash en `admin_password_reset_tokens`, son de un solo uso y se invalidan al expirar, al cambiar la contraseña, al cambiar el correo o al desactivar la cuenta.
 - `platform_admins`, `platform_sessions`, `platform_audit` son independientes de las empresas.
 - `company_channels` guarda `enabled`, `mode` y la configuración cifrada por empresa. El secreto cifrado incluye `company_id` y canal como datos autenticados, de modo que no se puede trasplantar entre empresas.
 - Las claves foráneas compuestas de `punches`, `acceptances` y `telegram_links` impeden referencias cruzadas entre empresas.
@@ -196,6 +205,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 - **Webhook de Telegram**: el script de la sección de canales. Los webhooks deben usar HTTPS público.
 - **CSRF**: todas las rutas `/api/*` que no son GET/HEAD/OPTIONS requieren la cabecera interna `X-Requested-With: reloj-checador`, que envían las interfaces. Los webhooks verifican su propia firma o secreto.
 - **Sesiones y contraseñas**: PIN y contraseñas con hash scrypt y verificación asíncrona en inicios de sesión; sesiones en base con token hasheado. Las sesiones de empleado y administración se revocan al cambiar o restablecer credenciales, al desactivar o reactivar empleados y al desactivar o reactivar una empresa; en cambios propios se conserva la sesión actual. En plataforma, desactivar una cuenta o restablecer su contraseña cierra sus sesiones; lo mismo aplica al desactivar o restablecer la contraseña de un administrador de empresa. Los inicios de sesión tienen límites por IP, identificador y cuenta, además del límite de intentos por credencial.
+- **Recuperación por correo**: el enlace de recuperación se envía con el SMTP configurado, caduca a los 30 minutos por defecto y solo puede usarse una vez. La respuesta de solicitud es la misma exista o no la cuenta, para no revelar correos registrados. La solicitud y el restablecimiento quedan en la bitácora de la empresa (`admin.password_reset_requested` y `admin.password_reset`).
 - **Cifrado**: las credenciales de canales se cifran con AES-256-GCM; los secretos no se devuelven en las respuestas de estado.
 - **Privacidad**: el aviso de `public/privacidad.html` se publica por empresa. Los datos legales (razón social, domicilio, responsable o área, correo de contacto y contacto ARCO) se capturan al crear la empresa en Plataforma y se pueden corregir en Editar empresa; el aviso de cada subdominio los sustituye. Las empresas existentes conservan los marcadores hasta que se completen. Sigue pendiente formalizar el contrato como encargado del tratamiento y revisar el texto con el área legal.
 
@@ -205,7 +215,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 ## Despliegue en un servidor
 
@@ -272,12 +282,13 @@ src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
 src/channels.js           credenciales cifradas y estado de canales por empresa
 src/domain.js             checadas, secuencias, reportes, aceptación y bitácora
 src/auth.js               hash de PIN/contraseña, sesiones y cookies
+src/mail.js               envío SMTP y plantilla del correo de recuperación
 src/whatsapp.js           webhook, comandos y ubicación por WhatsApp
 src/telegram.js           bot de Telegram: polling, webhook, comandos, contacto y ubicación
 src/geo.js                geocercas y etiquetas de ubicación
 src/time.js               zona horaria y llaves de semana
 src/rateLimit.js          límite de intentos fallidos
-public/                   PWA, kiosco, administración y plataforma
+public/                   PWA, kiosco, administración, plataforma y recuperación de contraseña
 scripts/backup-db.js      respaldo con pg_dump
 scripts/check-schema.js   QA del esquema en CI
 deploy/backup-tlapo.sh    respaldo diario y copia en OCI

@@ -19,6 +19,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "nodemailer": "^11.1.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {

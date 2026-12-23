@@ -35,6 +35,7 @@
     companyAdminsCompany: null,
     companyAdmins: [],
     companyAdminPassword: null,
+    companyAdminEmail: null,
     companyAdminDeactivate: null,
     twoFactorChallenge: null,
     sessions: [],
@@ -471,6 +472,7 @@
     'company.created': 'Empresa creada',
     'company.updated': 'Empresa actualizada',
     'company_admin.created': 'Administrador de empresa creado',
+    'company_admin.email_changed': 'Correo de administrador actualizado',
     'company_admin.password_changed': 'Contraseña de administrador actualizada',
     'company_admin.deactivated': 'Administrador de empresa desactivado',
     'company_admin.reactivated': 'Administrador de empresa reactivado',
@@ -645,13 +647,18 @@
     var country = text('company-country').toUpperCase();
     var adminUsername = text('company-admin-username');
     var adminPassword = text('company-admin-password');
+    var adminEmail = text('company-admin-email');
     var legalName = text('company-legal-name');
     var legalAddress = text('company-legal-address');
     var privacyContactName = text('company-privacy-contact-name');
     var privacyEmail = text('company-privacy-email');
     var arcoContact = text('company-arco-contact');
-    if (!name || !slug || !timezone || !country || !adminUsername) {
-      setError(errorEl, 'Completa nombre, identificador, zona horaria, país y usuario administrador.');
+    if (!name || !slug || !timezone || !country || !adminUsername || !adminEmail) {
+      setError(errorEl, 'Completa nombre, identificador, zona horaria, país, usuario y correo del administrador.');
+      return;
+    }
+    if (!PRIVACY_EMAIL_RE.test(adminEmail)) {
+      setError(errorEl, 'El correo del administrador no es válido.');
       return;
     }
     if (adminPassword && adminPassword.length < 10) {
@@ -672,6 +679,7 @@
       timezone: timezone,
       country: country,
       adminUsername: adminUsername,
+      adminEmail: adminEmail,
       legalName: legalName,
       legalAddress: legalAddress,
       privacyContactName: privacyContactName,
@@ -1045,7 +1053,9 @@
 
   function renderCompanyAdminRow(admin, activeCount) {
     var active = !!admin.active;
-    var actions = '<button class="row-action" type="button" data-action="password" data-id="' + admin.id + '" aria-label="Cambiar contraseña de ' + esc(admin.username) + '">Cambiar contraseña</button>';
+    var emailLabel = admin.email ? 'Cambiar correo' : 'Registrar correo';
+    var actions = '<button class="row-action" type="button" data-action="email" data-id="' + admin.id + '" aria-label="' + emailLabel + ' de ' + esc(admin.username) + '">' + emailLabel + '</button>';
+    actions += '<button class="row-action" type="button" data-action="password" data-id="' + admin.id + '" aria-label="Cambiar contraseña de ' + esc(admin.username) + '">Cambiar contraseña</button>';
     if (!active) {
       actions += '<button class="row-action" type="button" data-action="reactivate" data-id="' + admin.id + '" aria-label="Reactivar a ' + esc(admin.username) + '">Reactivar</button>';
     } else if (activeCount > 1) {
@@ -1053,6 +1063,7 @@
     }
     return '<tr' + (active ? '' : ' class="is-inactive"') + '>' +
       '<td><span class="platform-account-name">' + esc(admin.username) + '</span></td>' +
+      '<td>' + (admin.email ? esc(admin.email) : '<span class="cell-sub">Sin correo</span>') + '</td>' +
       '<td><span class="status ' + (active ? 'ok' : 'pending') + '">' + (active ? 'Activo' : 'Inactivo') + '</span></td>' +
       '<td class="mono">' + esc(formatAdminDate(admin.createdAt)) + '</td>' +
       '<td><div class="row-actions">' + actions + '</div></td>' +
@@ -1131,9 +1142,14 @@
     var company = state.companyAdminsCompany;
     if (!company) return;
     var username = text('company-admin-new-username');
+    var email = text('company-admin-new-email');
     var password = $('company-admin-new-password').value;
     if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
       setError(errorEl, 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo).');
+      return;
+    }
+    if (!email || !PRIVACY_EMAIL_RE.test(email)) {
+      setError(errorEl, 'Escribe un correo electrónico válido para el administrador.');
       return;
     }
     if (password && !isValidCompanyAdminPassword(password)) {
@@ -1144,11 +1160,53 @@
     submit.disabled = true;
     try {
       var body = { username: username };
+      body.email = email;
       if (password) body.password = password;
       var result = await RC.api.post('/api/platform/companies/' + company.id + '/admins', body);
       $('company-admin-create-dialog').close();
       await loadCompanyAdmins();
       openCredentialsDialog(company, result.admin.username, result.generatedPassword || null, 'company-admin-created');
+    } catch (error) {
+      if (authError(error)) return;
+      setError(errorEl, errorMessage(error));
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  function openCompanyAdminEmail(admin) {
+    state.companyAdminEmail = admin;
+    $('company-admin-email-form').reset();
+    clearError($('company-admin-email-error'));
+    $('company-admin-email-submit').disabled = false;
+    setText('company-admin-email-sub', 'Cuenta: ' + admin.username);
+    $('company-admin-edit-email').value = admin.email || '';
+    openDialog($('company-admin-email-dialog'));
+    setTimeout(function () { $('company-admin-edit-email').focus(); }, 0);
+  }
+
+  async function submitCompanyAdminEmail(event) {
+    event.preventDefault();
+    var errorEl = $('company-admin-email-error');
+    clearError(errorEl);
+    var admin = state.companyAdminEmail;
+    var company = state.companyAdminsCompany;
+    if (!admin || !company) return;
+    var email = text('company-admin-edit-email');
+    if (!email || !PRIVACY_EMAIL_RE.test(email)) {
+      setError(errorEl, 'Escribe un correo electrónico válido.');
+      return;
+    }
+    var submit = $('company-admin-email-submit');
+    submit.disabled = true;
+    try {
+      await RC.api.patch(
+        '/api/platform/companies/' + company.id + '/admins/' + admin.id,
+        { email: email }
+      );
+      $('company-admin-email-dialog').close();
+      RC.toast('Correo actualizado');
+      await loadCompanyAdmins();
     } catch (error) {
       if (authError(error)) return;
       setError(errorEl, errorMessage(error));
@@ -1899,7 +1957,8 @@
       var admin = findCompanyAdmin(button.getAttribute('data-id'));
       if (!admin) return;
       var action = button.getAttribute('data-action');
-      if (action === 'password') openCompanyAdminPassword(admin);
+      if (action === 'email') openCompanyAdminEmail(admin);
+      else if (action === 'password') openCompanyAdminPassword(admin);
       else if (action === 'deactivate') openCompanyAdminDeactivate(admin);
       else if (action === 'reactivate') reactivateCompanyAdmin(admin, button);
     });
@@ -1912,6 +1971,7 @@
     $('edit-company-form').addEventListener('submit', submitEditCompany);
     $('new-company-admin-btn').addEventListener('click', openCompanyAdminCreate);
     $('company-admin-create-form').addEventListener('submit', submitCompanyAdminCreate);
+    $('company-admin-email-form').addEventListener('submit', submitCompanyAdminEmail);
     $('company-admin-password-form').addEventListener('submit', submitCompanyAdminPassword);
     $('company-admin-deactivate-form').addEventListener('submit', submitCompanyAdminDeactivate);
     $('edit-company-logo-pick').addEventListener('click', function () {

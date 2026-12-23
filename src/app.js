@@ -19,6 +19,7 @@ const channelLinking = require('./channel_linking');
 const sharedChannels = require('./shared_channels');
 const secrets = require('./secrets');
 const totp = require('./totp');
+const mail = require('./mail');
 const { createLimiter } = require('./rateLimit');
 
 const PLATFORM_LOGIN_CHALLENGE_TTL_MS = 5 * 60000;
@@ -143,6 +144,16 @@ function resolveConfig(options) {
     backdateDays: Number(options.backdateDays ?? env.ADMIN_BACKDATE_DAYS ?? 90),
     authMaxFailures: Number(options.authMaxFailures ?? env.AUTH_MAX_FAILURES ?? 10),
     authWindowMinutes: Number(options.authWindowMinutes ?? env.AUTH_WINDOW_MINUTES ?? 15),
+    passwordResetMinutes: Number(options.passwordResetMinutes ?? env.PASSWORD_RESET_MINUTES ?? 30),
+    smtpHost: String(options.smtpHost ?? env.SMTP_HOST ?? '').trim(),
+    smtpPort: Number(options.smtpPort ?? env.SMTP_PORT ?? 587),
+    smtpUsername: String(options.smtpUsername ?? env.SMTP_USERNAME ?? env.SMTP_USER ?? '').trim(),
+    smtpPassword: String(options.smtpPassword ?? env.SMTP_PASSWORD ?? env.SMTP_PASS ?? ''),
+    smtpFrom: String(options.smtpFrom ?? env.SMTP_FROM ?? env.MAIL_FROM ?? '').trim(),
+    smtpSecure: options.smtpSecure ?? (env.SMTP_SECURE === '1' || env.SMTP_SECURE === 'true'),
+    smtpStarttls: options.smtpStarttls ?? (env.SMTP_STARTTLS === undefined
+      ? true
+      : (env.SMTP_STARTTLS === '1' || env.SMTP_STARTTLS === 'true')),
     now: typeof options.now === 'function' ? options.now : () => Date.now(),
     enableTelegramPolling: options.enableTelegramPolling !== false,
     whatsappSend: typeof wa.send === 'function' ? wa.send : null,
@@ -175,6 +186,9 @@ async function createApplication(options = {}) {
   const config = resolveConfig(options);
   if (!isValidTimezone(config.tz)) throw new Error('APP_TZ no es una zona horaria válida: ' + config.tz);
   if (!Number.isFinite(config.port) || config.port < 0 || config.port > 65535) throw new Error('PORT inválido');
+  if (!Number.isFinite(config.passwordResetMinutes) || config.passwordResetMinutes < 1 || config.passwordResetMinutes > 1440) {
+    throw new Error('PASSWORD_RESET_MINUTES debe estar entre 1 y 1440');
+  }
   if (!config.databaseUrl) throw new Error('Falta DATABASE_URL para conectar con PostgreSQL');
   if (!config.dbSchema) throw new Error('Falta DB_SCHEMA');
   if (!/^[a-z0-9.-]+$/.test(config.baseDomain) || config.baseDomain.startsWith('.') || config.baseDomain.endsWith('.')) {
@@ -189,6 +203,26 @@ async function createApplication(options = {}) {
     await ensureSchema(db);
     const bootstrap = await ensurePlatformAdmin(db, config);
     const publicDir = path.resolve(config.publicDir);
+    let mailer = null;
+    if (typeof options.sendMail === 'function') {
+      mailer = { sendMail: options.sendMail };
+    } else if (config.smtpHost) {
+      try {
+        mailer = mail.createSmtpMailer({
+          host: config.smtpHost,
+          port: config.smtpPort,
+          username: config.smtpUsername,
+          password: config.smtpPassword,
+          from: config.smtpFrom || config.smtpUsername,
+          secure: config.smtpSecure,
+          requireTls: config.smtpStarttls
+        });
+      } catch (error) {
+        console.error('[mail] no se pudo inicializar SMTP:', error.message);
+      }
+    } else {
+      console.warn('[mail] SMTP_HOST no está configurado; no se enviarán correos de recuperación.');
+    }
     const now = config.now;
     const limiter = createLimiter({
       windowMs: config.authWindowMinutes * 60000,
@@ -201,6 +235,14 @@ async function createApplication(options = {}) {
     const accountLimiter = createLimiter({
       windowMs: config.authWindowMinutes * 60000,
       max: Math.max(10, config.authMaxFailures * 2)
+    });
+    const passwordResetIpLimiter = createLimiter({
+      windowMs: 15 * 60000,
+      max: 20
+    });
+    const passwordResetEmailLimiter = createLimiter({
+      windowMs: 15 * 60000,
+      max: 3
     });
     const companyCache = new Map();
     const telegramPollers = new Map();
@@ -450,6 +492,18 @@ async function createApplication(options = {}) {
     }
 
     const PRIVACY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    function parseAdminEmail(value, required) {
+      if (value === undefined || value === null || value === '') {
+        if (required) throw new HttpError(400, 'invalid', 'El correo electrónico es obligatorio');
+        return null;
+      }
+      if (typeof value !== 'string') throw new HttpError(400, 'invalid', 'El correo electrónico debe ser texto');
+      const email = validators.normalizeEmail(value);
+      if (!email) throw new HttpError(400, 'invalid', 'El correo electrónico no es válido');
+      return email;
+    }
+
     const PRIVACY_FIELDS = [
       { key: 'legalName', column: 'legal_name', label: 'La razón social', max: 200 },
       { key: 'legalAddress', column: 'legal_address', label: 'El domicilio', max: 300 },
@@ -1722,6 +1776,7 @@ async function createApplication(options = {}) {
         throw new HttpError(400, 'invalid', 'La nueva contraseña debe ser diferente');
       }
       await db.prepare('UPDATE admins SET password_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(newPassword), company.id, adminCtx.admin.id);
+      await db.prepare('DELETE FROM admin_password_reset_tokens WHERE company_id = ? AND admin_id = ?').run(company.id, adminCtx.admin.id);
       await auth.destroySessionsForUser(db, {
         companyId: company.id,
         userType: 'admin',
@@ -1738,6 +1793,117 @@ async function createApplication(options = {}) {
         entityId: adminCtx.admin.id,
         ip,
         at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    function adminPasswordResetUrl(req, company, token) {
+      const scheme = isSecureRequest(req) ? 'https' : 'http';
+      return scheme + '://' + company.slug + '.' + config.baseDomain +
+        '/password-reset.html?token=' + encodeURIComponent(token);
+    }
+
+    async function requestAdminPasswordReset(req, body) {
+      const company = req.company;
+      const email = parseAdminEmail(body && typeof body === 'object' ? body.email : undefined, true);
+      const ip = clientIp(req);
+      if (!passwordResetIpLimiter.tryAcquire('forgot-ip|' + ip)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiadas solicitudes. Intenta de nuevo más tarde');
+      }
+      if (!passwordResetEmailLimiter.tryAcquire('forgot-email|' + company.id + '|' + email)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiadas solicitudes. Intenta de nuevo más tarde');
+      }
+      const generic = {
+        ok: true,
+        message: 'Si el correo corresponde a un administrador activo, recibirás un enlace para restablecer la contraseña.'
+      };
+      if (!mailer) {
+        throw new HttpError(503, 'mail_unavailable', 'La recuperación por correo no está disponible en este momento');
+      }
+      const admin = await db.prepare(
+        'SELECT id, username, email FROM admins WHERE company_id = ? AND lower(email) = ? AND active = 1'
+      ).get(company.id, email);
+      if (!admin) return { status: 200, body: generic };
+      const nowMs = currentMs();
+      const token = auth.randomToken(32);
+      const tokenHash = auth.hashToken(token);
+      const expiresAt = nowMs + config.passwordResetMinutes * 60000;
+      await db.tx(async (tx) => {
+        await tx.prepare('DELETE FROM admin_password_reset_tokens WHERE company_id = ? AND admin_id = ?').run(company.id, admin.id);
+        await tx.prepare(
+          'INSERT INTO admin_password_reset_tokens (token_hash, company_id, admin_id, created_at, expires_at, requested_ip) VALUES (?,?,?,?,?,?)'
+        ).run(tokenHash, company.id, admin.id, nowMs, expiresAt, ip);
+      });
+      const message = mail.buildPasswordResetEmail({
+        companyName: company.name,
+        username: admin.username,
+        url: adminPasswordResetUrl(req, company, token),
+        expiresMinutes: config.passwordResetMinutes
+      });
+      try {
+        await mailer.sendMail(Object.assign({ to: admin.email }, message));
+      } catch (error) {
+        await db.prepare('DELETE FROM admin_password_reset_tokens WHERE company_id = ? AND token_hash = ?').run(company.id, tokenHash);
+        console.error('[password-reset] no se pudo enviar el correo:', error.message);
+        return { status: 200, body: generic };
+      }
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'system',
+        action: 'admin.password_reset_requested',
+        entity: 'admin',
+        entityId: admin.id,
+        details: { username: admin.username },
+        ip,
+        at: nowMs
+      });
+      return { status: 200, body: generic };
+    }
+
+    async function resetAdminPasswordWithToken(req, body) {
+      const company = req.company;
+      const token = body && typeof body.token === 'string' ? body.token.trim() : '';
+      const password = body && typeof body.password === 'string' ? body.password : '';
+      if (!token) throw new HttpError(400, 'invalid_token', 'El enlace no es válido o ya expiró');
+      if (!validators.isValidPassword(password)) {
+        throw new HttpError(400, 'invalid', 'La nueva contraseña debe tener al menos 10 caracteres');
+      }
+      const ip = clientIp(req);
+      if (!passwordResetIpLimiter.tryAcquire('reset-ip|' + ip)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiadas solicitudes. Intenta de nuevo más tarde');
+      }
+      const nowMs = currentMs();
+      const tokenHash = auth.hashToken(token);
+      const admin = await db.tx(async (tx) => {
+        const consumed = await tx.prepare(
+          'DELETE FROM admin_password_reset_tokens WHERE token_hash = ? AND company_id = ? AND expires_at > ? RETURNING admin_id'
+        ).get(tokenHash, company.id, nowMs);
+        if (!consumed) return null;
+        const target = await tx.prepare(
+          'SELECT id, username, active FROM admins WHERE company_id = ? AND id = ?'
+        ).get(company.id, consumed.admin_id);
+        if (!target || !target.active) return null;
+        await tx.prepare('DELETE FROM admin_password_reset_tokens WHERE company_id = ? AND admin_id = ?').run(company.id, target.id);
+        await tx.prepare('UPDATE admins SET password_hash = ? WHERE company_id = ? AND id = ?').run(auth.hashSecret(password), company.id, target.id);
+        await auth.destroySessionsForUser(tx, {
+          companyId: company.id,
+          userType: 'admin',
+          userId: target.id
+        });
+        return target;
+      });
+      if (!admin) throw new HttpError(400, 'invalid_token', 'El enlace no es válido o ya expiró');
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: admin.id,
+        actorLabel: admin.username,
+        action: 'admin.password_reset',
+        entity: 'admin',
+        entityId: admin.id,
+        details: { via: 'email' },
+        ip,
+        at: nowMs
       });
       return { status: 200, body: { ok: true } };
     }
@@ -2579,6 +2745,7 @@ async function createApplication(options = {}) {
         id: row.id,
         companyId: row.company_id,
         username: row.username,
+        email: row.email || null,
         active: !!row.active,
         createdAt: row.created_at
       };
@@ -2598,7 +2765,7 @@ async function createApplication(options = {}) {
       if (!companyId) throw new HttpError(400, 'invalid', 'Id de empresa inválido');
       const company = await platformCompanyForAdmins(companyId);
       const rows = await db.prepare(
-        'SELECT id, company_id, username, active, created_at FROM admins WHERE company_id = ? ORDER BY active DESC, id ASC'
+        'SELECT id, company_id, username, email, active, created_at FROM admins WHERE company_id = ? ORDER BY active DESC, id ASC'
       ).all(companyId);
       return {
         status: 200,
@@ -2623,6 +2790,7 @@ async function createApplication(options = {}) {
       if (!ADMIN_USERNAME_RE.test(username)) {
         throw new HttpError(400, 'invalid', 'El usuario debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
       }
+      const email = parseAdminEmail(body.email, false);
       let password = typeof body.password === 'string' ? body.password : '';
       const generated = !password;
       if (!password) password = generatePassword();
@@ -2633,11 +2801,14 @@ async function createApplication(options = {}) {
       let created;
       try {
         const inserted = await db.prepare(
-          'INSERT INTO admins (company_id, username, password_hash, created_at) VALUES (?,?,?,?) RETURNING id, company_id, username, active, created_at'
-        ).run(companyId, username, auth.hashSecret(password), nowMs);
+          'INSERT INTO admins (company_id, username, email, password_hash, created_at) VALUES (?,?,?,?,?) RETURNING id, company_id, username, email, active, created_at'
+        ).run(companyId, username, email, auth.hashSecret(password), nowMs);
         created = platformCompanyAdminView(inserted.rows[0]);
       } catch (error) {
         if (error && error.code === '23505') {
+          if (error.constraint === 'idx_admins_company_email') {
+            throw new HttpError(409, 'duplicate', 'Ese correo ya está registrado para otro administrador de la empresa');
+          }
           throw new HttpError(409, 'duplicate', 'Ya existe un administrador con ese usuario en la empresa');
         }
         throw error;
@@ -2647,7 +2818,7 @@ async function createApplication(options = {}) {
         actorLabel: context.admin.username,
         action: 'company_admin.created',
         companyId,
-        details: { targetId: created.id, username, generated },
+        details: { targetId: created.id, username, email, generated },
         ip: clientIp(req),
         at: nowMs
       });
@@ -2671,7 +2842,8 @@ async function createApplication(options = {}) {
       }
       const hasPassword = Object.prototype.hasOwnProperty.call(body, 'password');
       const hasActive = Object.prototype.hasOwnProperty.call(body, 'active');
-      if (!hasPassword && !hasActive) {
+      const hasEmail = Object.prototype.hasOwnProperty.call(body, 'email');
+      if (!hasPassword && !hasActive && !hasEmail) {
         throw new HttpError(400, 'invalid', 'Indica qué deseas cambiar');
       }
       let password = null;
@@ -2692,11 +2864,12 @@ async function createApplication(options = {}) {
       if (hasActive && typeof body.active !== 'boolean') {
         throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
       }
+      const email = hasEmail ? parseAdminEmail(body.email, false) : null;
       await platformCompanyForAdmins(companyId);
       const result = await db.tx(async (tx) => {
         await tx.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_company_admins'))");
         const target = await tx.prepare(
-          'SELECT id, company_id, username, active, created_at FROM admins WHERE id = ? AND company_id = ?'
+          'SELECT id, company_id, username, email, active, created_at FROM admins WHERE id = ? AND company_id = ?'
         ).get(adminId, companyId);
         if (!target) throw new HttpError(404, 'not_found', 'Administrador de empresa no encontrado');
         const updates = [];
@@ -2709,6 +2882,15 @@ async function createApplication(options = {}) {
           events.push({
             action: 'company_admin.password_changed',
             details: { targetId: target.id, username: target.username, generated }
+          });
+        }
+        const emailChanged = hasEmail && (email || null) !== (target.email || null);
+        if (emailChanged) {
+          updates.push('email = ?');
+          values.push(email);
+          events.push({
+            action: 'company_admin.email_changed',
+            details: { targetId: target.id, username: target.username, email }
           });
         }
         if (hasActive && nextActive !== target.active) {
@@ -2730,9 +2912,19 @@ async function createApplication(options = {}) {
         if (!updates.length) {
           return { admin: platformCompanyAdminView(target), generatedPassword: null, events: [] };
         }
-        await tx.prepare(
-          'UPDATE admins SET ' + updates.join(', ') + ' WHERE id = ? AND company_id = ?'
-        ).run(...values, target.id, companyId);
+        try {
+          await tx.prepare(
+            'UPDATE admins SET ' + updates.join(', ') + ' WHERE id = ? AND company_id = ?'
+          ).run(...values, target.id, companyId);
+        } catch (error) {
+          if (error && error.code === '23505' && error.constraint === 'idx_admins_company_email') {
+            throw new HttpError(409, 'duplicate', 'Ese correo ya está registrado para otro administrador de la empresa');
+          }
+          throw error;
+        }
+        if (hasPassword || nextActive === 0 || emailChanged) {
+          await tx.prepare('DELETE FROM admin_password_reset_tokens WHERE company_id = ? AND admin_id = ?').run(companyId, target.id);
+        }
         if (hasPassword || nextActive === 0) {
           await auth.destroySessionsForUser(tx, {
             companyId,
@@ -2741,7 +2933,7 @@ async function createApplication(options = {}) {
           });
         }
         const updated = await tx.prepare(
-          'SELECT id, company_id, username, active, created_at FROM admins WHERE id = ? AND company_id = ?'
+          'SELECT id, company_id, username, email, active, created_at FROM admins WHERE id = ? AND company_id = ?'
         ).get(target.id, companyId);
         return {
           admin: platformCompanyAdminView(updated),
@@ -2821,6 +3013,7 @@ async function createApplication(options = {}) {
       if (!ADMIN_USERNAME_RE.test(adminUsername)) {
         throw new HttpError(400, 'invalid', 'El usuario administrador debe tener de 3 a 32 caracteres (letras, números, punto, guion o guion bajo)');
       }
+      const adminEmail = parseAdminEmail(body.adminEmail, false);
       let adminPassword = typeof body.adminPassword === 'string' ? body.adminPassword : '';
       const generated = !adminPassword;
       if (!adminPassword) adminPassword = generatePassword();
@@ -2842,8 +3035,8 @@ async function createApplication(options = {}) {
           await channels.ensureCompanyChannels(tx, companyId);
           await tx.prepare("INSERT INTO settings (company_id, key, value) VALUES (?, 'require_location', '0')").run(companyId);
           const adminInserted = await tx.prepare(
-            'INSERT INTO admins (company_id, username, password_hash, created_at) VALUES (?,?,?,?) RETURNING id'
-          ).run(companyId, adminUsername, auth.hashSecret(adminPassword), nowMs);
+            'INSERT INTO admins (company_id, username, email, password_hash, created_at) VALUES (?,?,?,?,?) RETURNING id'
+          ).run(companyId, adminUsername, adminEmail, auth.hashSecret(adminPassword), nowMs);
           return { companyId, adminId: adminInserted.lastInsertRowid };
         });
       } catch (error) {
@@ -2858,7 +3051,7 @@ async function createApplication(options = {}) {
         actorLabel: platformCtx.admin.username,
         action: 'company.created',
         companyId: created.companyId,
-        details: { slug, name, timezone, country: countryRaw, adminUsername },
+        details: { slug, name, timezone, country: countryRaw, adminUsername, adminEmail },
         ip: clientIp(req),
         at: nowMs
       });
@@ -2866,7 +3059,7 @@ async function createApplication(options = {}) {
         status: 201,
         body: {
           company: await platformCompanyResponse(created.companyId),
-          admin: { username: adminUsername },
+          admin: { username: adminUsername, email: adminEmail },
           generatedPassword: generated ? adminPassword : null
         }
       };
@@ -3149,6 +3342,8 @@ async function createApplication(options = {}) {
         return loginEmployee(ctx.req, ctx.res, body);
       } },
       { method: 'POST', pattern: compilePattern('/api/auth/logout'), scope: 'tenant', handler: async (ctx) => logout(ctx.req, ctx.res) },
+      { method: 'POST', pattern: compilePattern('/api/auth/password/forgot'), scope: 'tenant', handler: async (ctx) => requestAdminPasswordReset(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/auth/password/reset'), scope: 'tenant', handler: async (ctx) => resetAdminPasswordWithToken(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/me/overview'), scope: 'tenant', handler: async (ctx) => employeeOverview(ctx.req) },
       { method: 'GET', pattern: compilePattern('/api/me/channels'), scope: 'tenant', handler: async (ctx) => employeeChannels(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/me/channels/:channel/link'), scope: 'tenant', handler: async (ctx) => employeeCreateChannelLink(ctx.req, ctx.params) },
@@ -3420,9 +3615,13 @@ async function createApplication(options = {}) {
     const cleanupTimer = setInterval(() => {
       auth.cleanupSessions(db).catch((error) => console.error('[sessions] error de limpieza:', error.message));
       channelLinking.cleanupExpiredTokens(db).catch((error) => console.error('[canales] error de limpieza de códigos:', error.message));
+      db.prepare('DELETE FROM admin_password_reset_tokens WHERE expires_at <= ?').run(currentMs())
+        .catch((error) => console.error('[password-reset] error de limpieza:', error.message));
       limiter.prune(Date.now());
       attemptLimiter.prune(Date.now());
       accountLimiter.prune(Date.now());
+      passwordResetIpLimiter.prune(Date.now());
+      passwordResetEmailLimiter.prune(Date.now());
     }, 3600000);
     if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
@@ -3435,6 +3634,7 @@ async function createApplication(options = {}) {
     async function close() {
       clearInterval(cleanupTimer);
       await stopAllTelegramPollers();
+      if (mailer && typeof mailer.close === 'function') mailer.close();
       await new Promise((resolve) => {
         try {
           if (server.listening && typeof server.closeAllConnections === 'function') {

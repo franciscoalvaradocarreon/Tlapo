@@ -11,6 +11,7 @@ types.setTypeParser(1700, (value) => Number(value));
 const RLS_TABLES = [
   'acceptances',
   'admins',
+  'admin_password_reset_tokens',
   'audit_log',
   'channel_link_tokens',
   'channel_links',
@@ -127,6 +128,7 @@ CREATE TABLE IF NOT EXISTS admins (
   id BIGSERIAL PRIMARY KEY,
   company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   username TEXT NOT NULL,
+  email TEXT,
   password_hash TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
   created_at BIGINT NOT NULL,
@@ -134,7 +136,21 @@ CREATE TABLE IF NOT EXISTS admins (
   UNIQUE (company_id, id)
 );
 ALTER TABLE admins ADD COLUMN IF NOT EXISTS active INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS email TEXT;
 CREATE INDEX IF NOT EXISTS idx_admins_company ON admins(company_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_company_email ON admins(company_id, lower(email)) WHERE email IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS admin_password_reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  admin_id BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  requested_ip TEXT,
+  FOREIGN KEY (company_id, admin_id) REFERENCES admins(company_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_admin_password_reset_admin ON admin_password_reset_tokens(company_id, admin_id);
+CREATE INDEX IF NOT EXISTS idx_admin_password_reset_expires ON admin_password_reset_tokens(expires_at);
 
 CREATE TABLE IF NOT EXISTS employees (
   id BIGSERIAL PRIMARY KEY,
