@@ -1164,7 +1164,7 @@
     $('company-admin-password-submit').disabled = false;
     setText('company-admin-password-sub', 'Cuenta: ' + admin.username);
     openDialog($('company-admin-password-dialog'));
-    setTimeout(function () { $('company-admin-password').focus(); }, 0);
+    setTimeout(function () { $('company-admin-reset-password').focus(); }, 0);
   }
 
   async function submitCompanyAdminPassword(event) {
@@ -1174,7 +1174,7 @@
     var admin = state.companyAdminPassword;
     var company = state.companyAdminsCompany;
     if (!admin || !company) return;
-    var password = $('company-admin-password').value;
+    var password = $('company-admin-reset-password').value;
     if (password && !isValidCompanyAdminPassword(password)) {
       setError(errorEl, 'La contraseña debe tener al menos 10 caracteres.');
       return;
