@@ -173,6 +173,50 @@
     });
   }
 
+  function companyMonogram(value) {
+    var text = String(value || '').trim();
+    if (!text) return '\u2014';
+    var words = text.split(/\s+/);
+    if (words.length > 1) return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+    return text.charAt(0).toUpperCase();
+  }
+
+  function renderCompanyBrand(container, company) {
+    if (!container) return;
+    var image = container.querySelector('[data-company-logo]');
+    var monogram = container.querySelector('[data-company-monogram]');
+    var nameEl = container.querySelector('[data-company-name]');
+    var name = String((company && company.name) || '').trim();
+    var shortName = String((company && company.shortName) || name).trim();
+    var logoUrl = company && company.logoUrl;
+    if (!name && !logoUrl) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    if (nameEl) nameEl.textContent = name || shortName;
+    function showMonogram() {
+      if (image) {
+        image.hidden = true;
+        image.removeAttribute('src');
+        image.onerror = null;
+      }
+      if (monogram) {
+        monogram.hidden = false;
+        monogram.textContent = companyMonogram(shortName);
+      }
+    }
+    if (logoUrl && image) {
+      image.alt = '';
+      image.onerror = showMonogram;
+      image.src = logoUrl;
+      image.hidden = false;
+      if (monogram) monogram.hidden = true;
+    } else {
+      showMonogram();
+    }
+  }
+
   function ensureToastStack() {
     var stack = document.querySelector('.toast-stack');
     if (!stack) {
@@ -407,6 +451,7 @@
       parseKey: parseKey
     },
     escapeHtml: escapeHtml,
+    renderCompanyBrand: renderCompanyBrand,
     toast: toast,
     logout: logout,
     registerServiceWorker: registerServiceWorker,

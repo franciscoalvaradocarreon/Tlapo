@@ -183,13 +183,34 @@
   async function syncBranding() {
     var company = $('kiosk-company');
     if (!company) return;
+    var brand = $('kiosk-company-brand');
+    var logo = $('kiosk-company-logo');
     try {
       var data = await RC.api.get('/api/kiosk/branding');
       var name = String(data.shortName || data.name || '').trim();
       company.textContent = name;
       company.hidden = !name;
+      if (logo) {
+        if (data.logoUrl) {
+          logo.alt = '';
+          logo.onerror = function () {
+            logo.hidden = true;
+            logo.removeAttribute('src');
+            logo.onerror = null;
+            if (brand && !company.textContent) brand.hidden = true;
+          };
+          logo.src = data.logoUrl;
+          logo.hidden = false;
+        } else {
+          logo.hidden = true;
+          logo.removeAttribute('src');
+          logo.onerror = null;
+        }
+      }
+      if (brand) brand.hidden = !name && !(logo && !logo.hidden);
     } catch (error) {
       company.hidden = true;
+      if (brand) brand.hidden = true;
     }
   }
 

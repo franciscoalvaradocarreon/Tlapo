@@ -609,7 +609,7 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
     assert.equal(response.data.company.logoUrl, null);
     response = await tenantAnon.get('/api/kiosk/branding');
     assert.equal(response.status, 200);
-    assert.deepEqual(response.data, { name: 'Empresa Patito', shortName: 'Empresa Patito' });
+    assert.deepEqual(response.data, { name: 'Empresa Patito', shortName: 'Empresa Patito', logoUrl: null });
 
     response = await platform.patch('/api/platform/companies/' + company.company.id, {
       shortName: '  Patito  ',
@@ -646,13 +646,23 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
     assert.equal(response.headers['content-type'], 'image/png');
     assert.equal(response.buffer.equals(logoBuffer), true);
 
+    response = await tenantAnon.get('/api/auth/me');
+    assert.equal(response.status, 200);
+    assert.match(response.data.company.logoUrl, /^\/api\/company\/logo\?v=/);
     response = await tenantAnon.get('/api/company/logo');
-    assert.equal(response.status, 401);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['content-type'], 'image/png');
+    assert.equal(response.buffer.equals(logoBuffer), true);
     response = await ctx.client().get('/api/platform/companies/' + company.company.id + '/logo');
     assert.equal(response.status, 401);
 
     response = await tenantAnon.get('/api/kiosk/branding');
-    assert.deepEqual(response.data, { name: 'Empresa Patito', shortName: 'Patito' });
+    assert.deepEqual(response.data, {
+      name: 'Empresa Patito',
+      shortName: 'Patito',
+      logoUrl: response.data.logoUrl
+    });
+    assert.match(response.data.logoUrl, /^\/api\/company\/logo\?v=/);
 
     const other = await createCompany(platform, { slug: 'otra-marca', name: 'Otra Marca' });
     const otherAdmin = await loginCompanyAdmin(ctx, other);
@@ -696,7 +706,7 @@ test('empresa: nombre corto, logo, lectura por rol y kiosco', async () => {
     response = await platform.get('/api/platform/companies/' + company.company.id + '/logo');
     assert.equal(response.status, 404);
     response = await tenantAnon.get('/api/kiosk/branding');
-    assert.deepEqual(response.data, { name: 'Empresa Patito', shortName: 'Empresa Patito' });
+    assert.deepEqual(response.data, { name: 'Empresa Patito', shortName: 'Empresa Patito', logoUrl: null });
   } finally {
     await ctx.close();
   }

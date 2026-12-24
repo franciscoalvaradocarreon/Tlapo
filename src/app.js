@@ -1254,9 +1254,16 @@ async function createApplication(options = {}) {
         status: 200,
         body: {
           name: company.name,
-          shortName: company.short_name || company.name
+          shortName: company.short_name || company.name,
+          logoUrl: companyLogoPath(company)
         }
       };
+    }
+
+    function companyLogoPath(company) {
+      return company.logo_data
+        ? '/api/company/logo?v=' + encodeURIComponent(String(company.updated_at || 0))
+        : null;
     }
 
     async function kioskPunch(req, body) {
@@ -1372,8 +1379,6 @@ async function createApplication(options = {}) {
 
       async function tenantCompanyLogo(req, res) {
         const company = req.company;
-        const adminCtx = await getAdmin(req);
-        if (!adminCtx) await requireEmployee(req);
         return sendCompanyLogo(res, company.logo_data);
       }
 
@@ -3325,13 +3330,9 @@ async function createApplication(options = {}) {
           id: ctx.company.id,
           slug: ctx.company.slug,
           name: ctx.company.name,
-          shortName: ctx.company.short_name || ctx.company.name
+          shortName: ctx.company.short_name || ctx.company.name,
+          logoUrl: companyLogoPath(ctx.company)
         };
-        if (adminCtx || employeeCtx) {
-          company.logoUrl = ctx.company.logo_data
-            ? '/api/company/logo?v=' + encodeURIComponent(String(ctx.company.updated_at || 0))
-            : null;
-        }
         return {
           status: 200,
           body: {

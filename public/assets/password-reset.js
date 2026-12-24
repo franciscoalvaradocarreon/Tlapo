@@ -103,4 +103,14 @@
       resetSubmit.textContent = 'Guardar contraseña';
     }
   });
+
+  (async function loadCompanyBrand() {
+    try {
+      var session = await RC.api.get('/api/auth/me');
+      var brand = document.querySelector('[data-company-brand]');
+      if (brand) RC.renderCompanyBrand(brand, session.company);
+    } catch (error) {
+      /* si no hay conexión, el formulario sigue disponible */
+    }
+  })();
 })();

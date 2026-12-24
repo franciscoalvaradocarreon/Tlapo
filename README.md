@@ -74,7 +74,7 @@ Las portadas de acceso usan una tarjeta de checado con reloj vivo en la empresa 
 
 En el panel de plataforma:
 
-- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
+- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración, la PWA del empleado, la página de acceso, la recuperación de contraseña y el kiosco; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
 - **Accesos**: cada alta crea el primer administrador de la empresa con su correo electrónico. Si no capturas contraseña, se genera y se muestra una vez. Desde **Empresas → Administradores** la plataforma puede agregar más administradores, registrar o cambiar su correo, restablecer su contraseña y desactivarlos o reactivarlos.
 - **Superadministradores**: lista de cuentas con acceso a la plataforma. Permite crear cuentas, editar el usuario, restablecer la contraseña (mostrada una sola vez si se genera), desactivar y reactivar. La baja es lógica, conserva el historial y cierra las sesiones activas; la cuenta propia no se puede desactivar. Todas las cuentas comparten el mismo acceso de superadministración.
 - **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
@@ -189,7 +189,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 
 ## Base de datos
 
-- `companies` define cada empresa (`slug`, nombre, nombre corto, logo, zona horaria, país, estado). El logo se guarda como data URL validada en la base y se sirve por `/api/company/logo`; el kiosco obtiene el nombre corto por `/api/kiosk/branding`.
+- `companies` define cada empresa (`slug`, nombre, nombre corto, logo, zona horaria, país, estado). El logo se guarda como data URL validada en la base y se sirve por `/api/company/logo` sin sesión dentro del subdominio de la empresa, para mostrarlo en el acceso, la recuperación de contraseña, la PWA y el kiosco; `/api/kiosk/branding` devuelve el nombre corto y `logoUrl`.
 - Las tablas de negocio (`admins`, `employees`, `sites`, `settings`, `punches`, `acceptances`, `audit_log`, `sessions`, `whatsapp_*`, `telegram_*`) llevan `company_id`. `admins.email` guarda el correo para recuperación; los enlaces de recuperación se guardan como hash en `admin_password_reset_tokens`, son de un solo uso y se invalidan al expirar, al cambiar la contraseña, al cambiar el correo o al desactivar la cuenta.
 - `platform_admins`, `platform_sessions`, `platform_audit` son independientes de las empresas.
 - `company_channels` guarda `enabled`, `mode` y la configuración cifrada por empresa. El secreto cifrado incluye `company_id` y canal como datos autenticados, de modo que no se puede trasplantar entre empresas.

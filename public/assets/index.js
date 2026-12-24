@@ -65,9 +65,11 @@
     }
   });
 
-  (async function redirectIfSignedIn() {
+  (async function initSession() {
     try {
       var session = await RC.api.get('/api/auth/me');
+      var brand = document.querySelector('[data-company-brand]');
+      if (brand) RC.renderCompanyBrand(brand, session.company);
       if (session.employee) { window.location.href = '/app.html'; return; }
       if (session.admin) { window.location.href = '/admin.html'; return; }
     } catch (error) {
