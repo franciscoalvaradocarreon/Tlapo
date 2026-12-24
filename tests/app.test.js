@@ -1921,6 +1921,16 @@ test('CSRF, salud, tiempo, estáticas y protección de roles', async () => {
     response = await platform.get('/assets/app.css');
     assert.equal(response.status, 200);
     assert.match(response.headers['content-type'], /text\/css/);
+    response = await platform.get('/assets/platform-manual.md');
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /text\/markdown/);
+    assert.match(response.text, /^# Manual de usuario para superadministración/);
+    response = await platformAnon.get('/api/platform/manual');
+    assert.equal(response.status, 401);
+    response = await platform.get('/api/platform/manual');
+    assert.equal(response.status, 200);
+    assert.match(response.data.html, /<h1>Manual de usuario para superadministración<\/h1>/);
+    assert.match(response.data.html, /<h2>3\. Seguridad de mi cuenta<\/h2>/);
     response = await platform.get('/privacidad.html');
     assert.equal(response.status, 200);
     assert.match(response.text, /Geolocalización/);
@@ -1944,6 +1954,8 @@ test('CSRF, salud, tiempo, estáticas y protección de roles', async () => {
     response = await anon.get('/assets/platform.js');
     assert.equal(response.status, 404);
     response = await anon.get('/assets/%70latform.js');
+    assert.equal(response.status, 404);
+    response = await anon.get('/assets/platform-manual.md');
     assert.equal(response.status, 404);
     response = await anon.get('/assets/app.css');
     assert.equal(response.status, 200);

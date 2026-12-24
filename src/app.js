@@ -20,6 +20,7 @@ const sharedChannels = require('./shared_channels');
 const secrets = require('./secrets');
 const totp = require('./totp');
 const mail = require('./mail');
+const markdown = require('./markdown');
 const { createLimiter } = require('./rateLimit');
 
 const PLATFORM_LOGIN_CHALLENGE_TTL_MS = 5 * 60000;
@@ -39,6 +40,7 @@ const MIME = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.woff2': 'font/woff2',
   '.pdf': 'application/pdf'
 };
@@ -2591,6 +2593,12 @@ async function createApplication(options = {}) {
       };
     }
 
+    async function platformManual(req) {
+      await requirePlatformAdmin(req);
+      const source = await fsp.readFile(path.join(publicDir, 'assets', 'platform-manual.md'), 'utf8');
+      return { status: 200, body: { html: markdown.renderMarkdown(source) } };
+    }
+
     async function platformUpdateAdmin(req, params, body) {
       const platformCtx = await requirePlatformAdmin(req);
       const id = parseId(params.id);
@@ -3387,6 +3395,7 @@ async function createApplication(options = {}) {
         { method: 'GET', pattern: compilePattern('/api/platform/domain-check'), scope: 'platform', handler: async (ctx) => platformDomainCheck(ctx.req, ctx.url) },
         { method: 'GET', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformListAdmins(ctx.req) },
         { method: 'GET', pattern: compilePattern('/api/platform/audit'), scope: 'platform', handler: async (ctx) => platformAuditList(ctx.req, ctx.url) },
+        { method: 'GET', pattern: compilePattern('/api/platform/manual'), scope: 'platform', handler: async (ctx) => platformManual(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/platform/admins'), scope: 'platform', handler: async (ctx) => platformCreateAdmin(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/platform/admins/:id'), scope: 'platform', handler: async (ctx) => platformUpdateAdmin(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/platform/channels'), scope: 'platform', handler: async (ctx) => platformGetSharedChannels(ctx.req) },

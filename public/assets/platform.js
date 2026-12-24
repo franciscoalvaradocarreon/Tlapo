@@ -40,6 +40,8 @@
     twoFactorChallenge: null,
     sessions: [],
     audit: [],
+    manualLoaded: false,
+    manualLoading: false,
     platformChannels: null,
     editCompanyLogo: null,
     editCompanyLogoDirty: false,
@@ -128,6 +130,8 @@
     state.twoFactorChallenge = null;
     state.sessions = [];
     state.audit = [];
+    state.manualLoaded = false;
+    state.manualLoading = false;
     state.editCompanyLogo = null;
     state.editCompanyLogoDirty = false;
     state.editCompanyLogoReading = false;
@@ -560,6 +564,31 @@
     }).join('');
     clearError($('two-factor-recovery-error'));
     openDialog($('two-factor-recovery-dialog'));
+  }
+
+  async function openManual() {
+    var dialog = $('manual-dialog');
+    var content = $('manual-content');
+    var errorEl = $('manual-error');
+    openDialog(dialog);
+    dialog.scrollTop = 0;
+    if (state.manualLoaded || state.manualLoading) return;
+    state.manualLoading = true;
+    clearError(errorEl);
+    content.innerHTML = '<p class="field-hint">Cargando manual…</p>';
+    try {
+      var data = await RC.api.get('/api/platform/manual');
+      content.innerHTML = data && data.html
+        ? data.html
+        : '<p class="field-hint">El manual está vacío.</p>';
+      state.manualLoaded = true;
+    } catch (error) {
+      if (authError(error)) return;
+      content.innerHTML = '';
+      setError(errorEl, errorMessage(error));
+    } finally {
+      state.manualLoading = false;
+    }
   }
 
   function viewFromHash() {
@@ -1847,6 +1876,7 @@
     });
 
     $('new-company-btn').addEventListener('click', openCreateCompany);
+    $('manual-btn').addEventListener('click', openManual);
     $('platform-channels-btn').addEventListener('click', openPlatformChannels);
     $('refresh-companies').addEventListener('click', loadCompanies);
     $('companies-retry').addEventListener('click', loadCompanies);

@@ -15,6 +15,13 @@ test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
   await page.locator('#platform-login-submit').click();
   await expect(page.locator('#new-company-btn')).toBeVisible();
 
+  await page.locator('#manual-btn').click();
+  await expect(page.locator('#manual-dialog')).toBeVisible();
+  await expect(page.locator('#manual-content h1')).toContainText('Manual de usuario para superadministración');
+  await expect(page.locator('#manual-dialog a.btn')).toHaveAttribute('href', '/assets/platform-manual.md');
+  await page.locator('#manual-dialog button[data-close]').click();
+  await expect(page.locator('#manual-dialog')).toBeHidden();
+
   await page.locator('#new-company-btn').click();
   await expect(page.locator('#create-company-dialog')).toBeVisible();
   await page.locator('#company-name').fill('Empresa E2E');

@@ -80,6 +80,7 @@ En el panel de plataforma:
 - **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
 - **Canales por empresa**: captura de credenciales propias, selección del origen y del modo de Telegram (`polling` o `webhook`), activación y modo de prueba. Las credenciales se cifran con AES-256-GCM usando `APP_ENCRYPTION_KEY`; la interface no vuelve a mostrarlas y la API nunca las devuelve.
 - **Seguridad**: las acciones de plataforma quedan en `platform_audit`; las acciones de cada empresa quedan en su propia `audit_log`.
+- **Manual de usuario**: el acceso del menú lateral abre, dentro de la plataforma, la guía del superadministrador renderizada desde Markdown (`public/assets/platform-manual.md`). La misma ventana permite abrir el archivo Markdown original.
 
 La empresa no configura tokens desde su panel. Su pantalla **Canales** solo muestra el estado y permite activar o desactivar cada canal. Esto mantiene los secretos fuera de las sesiones de cada cliente.
 
