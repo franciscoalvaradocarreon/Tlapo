@@ -5,6 +5,7 @@
 set -euo pipefail
 
 cd /opt/tlapo
+umask 077
 BACKUP_DIR=/opt/tlapo/respaldos
 OCI=/home/ubuntu/oci-venv/bin/oci
 REGION=mx-queretaro-1
@@ -15,14 +16,26 @@ chmod 700 "$BACKUP_DIR"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$BACKUP_DIR/TLAPO-$STAMP.dump"
+TMP_OUT="$OUT.tmp"
 
+cleanup() {
+  rm -f "$TMP_OUT"
+  docker exec sih-ia-db-1 rm -f /tmp/tlapo-backup-check.dump >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# Las tablas tienen RLS FORCE: pg_dump debe usar el superusuario local del
+# clúster (confianza por socket dentro del contenedor). El rol de la
+# aplicación (tlapo_app) no puede leer las tablas para respaldarlas.
 docker exec sih-ia-db-1 \
-  pg_dump -U tlapo_app -d TLAPO --format=custom --no-owner --no-acl > "$OUT"
+  pg_dump -U User_app -d TLAPO --format=custom --no-owner --no-acl > "$TMP_OUT"
 
-docker cp "$OUT" sih-ia-db-1:/tmp/tlapo-backup-check.dump >/dev/null
-docker exec sih-ia-db-1 pg_restore --list /tmp/tlapo-backup-check.dump >/dev/null
+docker cp "$TMP_OUT" sih-ia-db-1:/tmp/tlapo-backup-check.dump >/dev/null
+docker exec sih-ia-db-1 pg_restore --no-owner --no-acl --file=/dev/null /tmp/tlapo-backup-check.dump >/dev/null
 docker exec sih-ia-db-1 rm -f /tmp/tlapo-backup-check.dump
-chmod 600 "$OUT"
+chmod 600 "$TMP_OUT"
+mv "$TMP_OUT" "$OUT"
+trap - EXIT
 
 FALLOS=0
 if [ -x "$OCI" ]; then

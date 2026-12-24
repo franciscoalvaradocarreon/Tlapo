@@ -30,7 +30,11 @@ if [ "$SIZE" -lt 1024 ]; then
 fi
 
 docker cp "$LATEST" sih-ia-db-1:/tmp/tlapo-guard.dump >/dev/null
-docker exec sih-ia-db-1 pg_restore --list /tmp/tlapo-guard.dump >/dev/null
+if ! docker exec sih-ia-db-1 pg_restore --no-owner --no-acl --file=/dev/null /tmp/tlapo-guard.dump >/dev/null; then
+  docker exec sih-ia-db-1 rm -f /tmp/tlapo-guard.dump
+  echo "El respaldo no se puede leer completo: $LATEST" >&2
+  exit 1
+fi
 docker exec sih-ia-db-1 rm -f /tmp/tlapo-guard.dump
 
 REMOTE="$PREFIX/$(basename "$LATEST")"

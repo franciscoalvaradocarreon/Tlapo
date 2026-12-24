@@ -9,10 +9,12 @@ Los respaldos cubren la base PostgreSQL `TLAPO` completa, esquema `Tlapo`, con t
 | Proceso | Frecuencia | Destino / retención |
 | --- | --- | --- |
 | Respaldo `deploy/backup-tlapo.sh` | Diario, 02:30 UTC (20:30 hora de Ciudad de México) | Local en `/opt/tlapo/respaldos`, 14 días; copia en OCI `sirve-sih-respaldos/tlapo/base`, 30 días |
-| Guardia de respaldos | Diario, 06:00 UTC desde GitHub Actions | Comprueba antigüedad máxima de 48 h, tamaño, `pg_restore --list` y presencia en el bucket |
+| Guardia de respaldos | Diario, 06:00 UTC desde GitHub Actions | Comprueba antigüedad máxima de 48 h, tamaño, lectura completa con `pg_restore` y presencia en el bucket |
 | Simulacro de restauración | Diario, al terminar la guardia | Restaura el último respaldo del bucket en una base temporal y la elimina al terminar |
 
-El respaldo diario valida el archivo con `pg_restore --list` antes de subirlo. La retención se aplica tanto en el servidor como en el bucket; los respaldos locales tienen permisos `600` dentro de un directorio `700`.
+Las tablas de Tlapo tienen RLS con `FORCE`, así que `tlapo_app` no puede exportarlas: el respaldo diario ejecuta `pg_dump` con el superusuario local del clúster (`User_app`, con confianza por socket dentro del contenedor). El archivo se escribe primero como `.tmp`, se lee completo con `pg_restore` antes de subirlo y solo entonces se renombra; si `pg_dump` falla, el archivo temporal se elimina y no queda un respaldo parcial aparentemente válido.
+
+La guardia también lee completo el archivo, no solo su listado de objetos, porque un archivo truncado puede conservar el listado y aun así no restaurar. La retención se aplica tanto en el servidor como en el bucket; los respaldos locales tienen permisos `600` dentro de un directorio `700`.
 
 La alerta operativa es el fallo del workflow **Guardia de respaldos** en GitHub Actions. Un fallo debe revisarse en la pestaña Actions y en `/opt/tlapo/respaldos/backup.log`; la notificación depende de la configuración de notificaciones de GitHub del propietario del repositorio.
 
