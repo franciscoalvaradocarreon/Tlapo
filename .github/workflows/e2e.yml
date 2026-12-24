@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   e2e:
-    name: Login de plataforma y alta de empresa
+    name: Flujo multiempresa y aislamiento
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

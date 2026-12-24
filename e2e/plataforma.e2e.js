@@ -43,7 +43,7 @@ test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
   await page.locator('#credentials-close').click();
   await expect(page.locator('#companies-body')).toContainText('Empresa E2E');
 
-  const companyRow = page.locator('#companies-body tr', { hasText: 'Empresa E2E' });
+  const companyRow = page.locator('#companies-body tr', { hasText: slug });
   await expect(companyRow).toContainText(slug);
   await companyRow.locator('button[data-action="admins"]').click();
   await expect(page.locator('#company-admins-dialog')).toBeVisible();

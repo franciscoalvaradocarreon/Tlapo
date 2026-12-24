@@ -218,6 +218,22 @@ npm test
 
 La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
+Pruebas de extremo a extremo con Playwright:
+
+```powershell
+npm run test:e2e
+```
+
+Usan `E2E_BASE_URL`, `BASE_DOMAIN`, `PLATFORM_ADMIN_USERNAME` y `PLATFORM_ADMIN_PASSWORD`, y necesitan un PostgreSQL propio con el esquema creado. Cubren login de plataforma, alta de empresa, manual y correo de administradores, configuración de canales de WhatsApp y Telegram, acceso al subdominio de la empresa, alta de empleado, checadas de entrada y salida, aceptación del reporte semanal y aislamiento entre dos empresas con el mismo código y PIN. En GitHub se ejecutan en `.github/workflows/e2e.yml` con PostgreSQL efímero.
+
+Prueba de carga multiempresa:
+
+```powershell
+npm run test:load
+```
+
+Usa `TEST_DATABASE_URL`, crea un esquema temporal y lo elimina al finalizar. Siembra varias empresas con empleados y canales de Telegram en modo polling, sustituye solo las llamadas a `api.telegram.org` por un servidor falso local, ejecuta checadas concurrentes y carga HTTP de administración y PWA. Reporta RPS, latencias, errores, checadas y pollers concurrentes. En GitHub corre en `.github/workflows/carga.yml`. Detalles y resultado de referencia en `load/README.md`.
+
 ## Despliegue en un servidor
 
 El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita Node si se usa el contenedor.
@@ -265,10 +281,11 @@ El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita 
 - **CI**: se ejecuta en push a `main`, pull requests y manualmente. Usa Node 24 y PostgreSQL 17 para revisar secretos versionados, validar sintaxis, correr la suite y aplicar el esquema en limpio. No publica paquetes con código fuente.
 - **Release**: al publicar un tag `v*` construye y publica la imagen en `ghcr.io/franciscoalvaradocarreon/tlapo` y llama al despliegue. No adjunta paquetes con código fuente; la imagen contiene solo el runtime necesario para ejecutar la aplicación.
 - **CD**: reutilizable y también manual. Entra por SSH a `/opt/tlapo`, fija el tag en `.env`, actualiza el contenedor y verifica salud e imagen.
-- **E2E**: Playwright con PostgreSQL efímero; cubre inicio de sesión de plataforma, alta de empresa y rechazo de credenciales incorrectas.
+- **E2E**: Playwright con PostgreSQL efímero; cubre inicio de sesión de plataforma, alta de empresa, correo de administradores, manual, canales, acceso al subdominio, alta de empleado, checadas, aceptación y aislamiento entre empresas.
+- **Carga**: workflow `Carga (multiempresa)` en cada push a `main`; siembra empresas y canales de Telegram en polling con un servidor falso de Telegram, ejecuta checadas y carga HTTP concurrente y reporta latencias, errores y pollers.
 - **Dependabot / Dependency review**: actualiza npm, GitHub Actions y Docker; revisa las dependencias nuevas en cada pull request.
 - **Uptime Tlapo**: consulta `/api/health` y la portada cada 15 minutos desde GitHub.
-- **Guardia de respaldos**: comprueba diariamente el respaldo local, su integridad con `pg_restore --list`, la copia en OCI y ejecuta el simulacro de restauración en una base temporal. Ver `docs/respaldos.md`.
+- **Guardia de respaldos**: comprueba diariamente el respaldo local, su integridad con una lectura completa de `pg_restore`, la copia en OCI y ejecuta el simulacro de restauración en una base temporal. Ver `docs/respaldos.md`.
 - **Respaldos Tlapo**: `deploy/backup-tlapo.sh` corre diariamente a las 02:30 del servidor; conserva 14 días en `/opt/tlapo/respaldos` y 30 días en `sirve-sih-respaldos/tlapo/base`.
 - **Secretos del repo**: `SSH_HOST`, `SSH_USER` y `SSH_KEY`. GHCR y la publicación del release usan el `GITHUB_TOKEN` automático.
 
@@ -277,7 +294,7 @@ El repositorio incluye `Dockerfile` y `docker-compose.yml`. El host no necesita 
 ```text
 server.js                 punto de entrada
 Dockerfile / docker-compose.yml
-.github/workflows/        CI, CD, release, E2E, respaldos, uptime y dependency review
+.github/workflows/        CI, CD, release, E2E, carga, respaldos, uptime y dependency review
 src/app.js                servidor HTTP, resolución por host, rutas, panel y APIs
 src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
 src/channels.js           credenciales cifradas y estado de canales por empresa
@@ -295,6 +312,7 @@ scripts/check-schema.js   QA del esquema en CI
 deploy/backup-tlapo.sh    respaldo diario y copia en OCI
 deploy/check-backups.sh   guardia de respaldos
 e2e/                      pruebas Playwright
+load/                     prueba de carga multiempresa y pollers
 playwright.config.js
 scripts/set-platform-password.js / set-admin-password.js
 scripts/set-telegram-webhook.js
