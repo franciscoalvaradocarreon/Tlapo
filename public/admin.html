@@ -65,6 +65,13 @@
           </svg>
           Canales
         </button>
+        <button class="nav-item" type="button" data-view="comunicados">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2 11 13"></path>
+            <path d="M22 2 15 22l-4-9-9-4Z"></path>
+          </svg>
+          Comunicados
+        </button>
         <button class="nav-item" type="button" data-view="bitacora">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 6h13M8 12h13M8 18h13"></path>
@@ -216,6 +223,40 @@
               <p class="card-sub" id="employees-sub"></p>
             </header>
             <div class="table-wrap" id="employees-table"></div>
+          </section>
+        </section>
+
+        <!-- Comunicados -->
+        <section class="view" id="view-comunicados" data-view="comunicados" aria-labelledby="comunicados-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="comunicados-title">Comunicados</h1>
+              <p class="page-sub">Envía un mensaje por Telegram a todo el equipo</p>
+            </div>
+          </header>
+
+          <section class="card" aria-labelledby="broadcast-title">
+            <header class="card-head">
+              <div>
+                <h2 id="broadcast-title">Mensaje por Telegram</h2>
+                <p class="card-sub" id="broadcast-audience">Cargando…</p>
+              </div>
+            </header>
+            <p class="notice" id="broadcast-notice" hidden></p>
+            <form class="broadcast-form" id="broadcast-form" novalidate>
+              <label class="field" for="broadcast-message">
+                <span class="field-label">Mensaje</span>
+                <textarea class="textarea" id="broadcast-message" maxlength="3000" rows="6" placeholder="Escribe el mensaje que quieres enviar al equipo." required></textarea>
+              </label>
+              <div class="broadcast-meta">
+                <span class="field-hint">Se enviará como mensaje de texto de Telegram a los empleados activos con su chat vinculado.</span>
+                <span class="field-hint mono" id="broadcast-count">0 / 3000</span>
+              </div>
+              <p class="form-error" id="broadcast-error" role="alert" hidden></p>
+              <div class="broadcast-actions">
+                <button class="btn btn-primary" id="broadcast-submit" type="submit">Enviar comunicado</button>
+              </div>
+            </form>
           </section>
         </section>
 
@@ -519,6 +560,21 @@
     <div class="modal-foot">
       <button class="btn" type="button" data-close>Cancelar</button>
       <button class="btn btn-danger" id="revoke-links-confirm" type="button">Desvincular canales</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="broadcast-confirm-dialog" aria-labelledby="broadcast-confirm-title">
+    <div class="modal-head">
+      <h2 id="broadcast-confirm-title">Enviar comunicado</h2>
+      <p id="broadcast-confirm-sub"></p>
+    </div>
+    <div class="modal-body">
+      <p class="notice" id="broadcast-confirm-preview"></p>
+      <p class="form-error" id="broadcast-confirm-error" role="alert" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cancelar</button>
+      <button class="btn btn-primary" id="broadcast-confirm-send" type="button">Enviar ahora</button>
     </div>
   </dialog>
 </body>

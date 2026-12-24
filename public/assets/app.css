@@ -584,6 +584,11 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .channel-status.is-missing { color: var(--accent); }
 .channel-actions { margin-top: auto; }
 .channel-notes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+
+.broadcast-form { display: flex; flex-direction: column; gap: 12px; }
+.broadcast-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.broadcast-actions { display: flex; justify-content: flex-end; }
+#broadcast-confirm-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }
 #channel-config-notice { margin-bottom: 16px; }
 
 /* Employee punch view */

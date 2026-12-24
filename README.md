@@ -90,6 +90,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 - **Empleados**: código, PIN, teléfono, rol y estado. Un empleado inactivo no inicia sesión ni marca.
 - **Ubicaciones**: geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
 - **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.
+- **Comunicados**: envía un mensaje de texto por Telegram a todos los empleados activos que tengan su chat vinculado. Requiere el canal de Telegram configurado, activo y fuera de modo de prueba; no llega a empleados sin vincular ni inactivos. El envío queda en la bitácora.
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
 - **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.
 - **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones.
@@ -216,7 +217,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 

@@ -26,6 +26,8 @@ const { createLimiter } = require('./rateLimit');
 const PLATFORM_LOGIN_CHALLENGE_TTL_MS = 5 * 60000;
 const PLATFORM_LOGIN_CHALLENGE_MAX_ATTEMPTS = 5;
 const PLATFORM_RECOVERY_CODE_COUNT = 8;
+const TELEGRAM_BROADCAST_MAX_LENGTH = 3000;
+const TELEGRAM_BROADCAST_INTERVAL_MS = 35;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -246,6 +248,11 @@ async function createApplication(options = {}) {
       windowMs: 15 * 60000,
       max: 3
     });
+    const telegramBroadcastLimiter = createLimiter({
+      windowMs: 60000,
+      max: 5
+    });
+    const telegramBroadcastLocks = new Set();
     const companyCache = new Map();
     const telegramPollers = new Map();
     let platformTelegramPoller = null;
@@ -1756,6 +1763,124 @@ async function createApplication(options = {}) {
               ip: row.ip
             };
           })
+        }
+      };
+    }
+
+    async function adminTelegramAudience(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const runtime = await tenantChannelRuntime(company.id, 'telegram');
+      const counts = await db.prepare(`
+        SELECT
+          COUNT(*) FILTER (WHERE active = 1)::int AS active_employees,
+          COUNT(*) FILTER (WHERE active = 1 AND EXISTS (
+            SELECT 1 FROM telegram_links tl
+            WHERE tl.company_id = employees.company_id AND tl.employee_id = employees.id
+          ))::int AS recipients
+        FROM employees
+        WHERE company_id = ?
+      `).get(company.id);
+      return {
+        status: 200,
+        body: {
+          channel: {
+            configured: !!(runtime && runtime.configured),
+            enabled: !!(runtime && runtime.enabled),
+            mode: runtime && runtime.mode ? runtime.mode : null,
+            source: runtime && runtime.source ? runtime.source : 'company',
+            dryRun: !!(runtime && runtime.dryRun),
+            missing: runtime && Array.isArray(runtime.missing) ? runtime.missing : []
+          },
+          activeEmployees: counts ? counts.active_employees : 0,
+          recipients: counts ? counts.recipients : 0
+        }
+      };
+    }
+
+    async function adminSendTelegramBroadcast(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const message = body && typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message) throw new HttpError(400, 'invalid', 'Escribe el mensaje del comunicado');
+      if (message.length > TELEGRAM_BROADCAST_MAX_LENGTH) {
+        throw new HttpError(400, 'invalid', 'El mensaje no puede exceder ' + TELEGRAM_BROADCAST_MAX_LENGTH + ' caracteres');
+      }
+      if (!telegramBroadcastLimiter.tryAcquire('telegram-broadcast|' + company.id)) {
+        throw new HttpError(429, 'rate_limited', 'Demasiados comunicados. Espera un momento antes de enviar otro');
+      }
+      if (telegramBroadcastLocks.has(company.id)) {
+        throw new HttpError(409, 'busy', 'Ya hay un comunicado enviándose; espera a que termine');
+      }
+      const runtime = await tenantChannelRuntime(company.id, 'telegram');
+      if (!runtime.configured) {
+        throw new HttpError(409, 'telegram_not_configured', 'El canal de Telegram no está configurado');
+      }
+      if (!runtime.enabled) {
+        throw new HttpError(409, 'telegram_disabled', 'El canal de Telegram está desactivado');
+      }
+      if (runtime.dryRun) {
+        throw new HttpError(409, 'telegram_dry_run', 'El canal de Telegram está en modo de prueba; desactívalo para enviar comunicados');
+      }
+      const recipients = await db.prepare(`
+        SELECT e.id, e.code, e.name, tl.chat_id
+        FROM telegram_links tl
+        JOIN employees e ON e.id = tl.employee_id AND e.company_id = tl.company_id
+        WHERE tl.company_id = ? AND e.active = 1
+        ORDER BY e.id
+      `).all(company.id);
+      if (!recipients.length) {
+        throw new HttpError(409, 'no_recipients', 'No hay empleados activos con Telegram vinculado');
+      }
+      telegramBroadcastLocks.add(company.id);
+      let sent = 0;
+      const failures = [];
+      try {
+        for (let i = 0; i < recipients.length; i += 1) {
+          const recipient = recipients[i];
+          try {
+            await telegram.sendTelegramReply(runtime, { chatId: recipient.chat_id, text: message });
+            sent += 1;
+          } catch (error) {
+            failures.push({
+              employeeId: recipient.id,
+              code: recipient.code,
+              name: recipient.name,
+              error: error.message
+            });
+          }
+          if (i < recipients.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, TELEGRAM_BROADCAST_INTERVAL_MS));
+          }
+        }
+      } finally {
+        telegramBroadcastLocks.delete(company.id);
+      }
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'telegram.broadcast',
+        entity: 'telegram_broadcast',
+        entityId: null,
+        details: {
+          total: recipients.length,
+          sent,
+          failed: failures.length,
+          messageLength: message.length
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          total: recipients.length,
+          sent,
+          failed: failures.length,
+          failures: failures.slice(0, 20)
         }
       };
     }
@@ -3376,6 +3501,8 @@ async function createApplication(options = {}) {
       { method: 'PATCH', pattern: compilePattern('/api/admin/settings'), scope: 'tenant', handler: async (ctx) => adminUpdateSettings(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/telegram/broadcast'), scope: 'tenant', handler: async (ctx) => adminSendTelegramBroadcast(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/password'), scope: 'tenant', handler: async (ctx) => adminChangePassword(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/export'), scope: 'tenant', handler: async (ctx) => adminExport(ctx.req, ctx.res, ctx.url) },
       { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappVerify(ctx.req, ctx.res, ctx.url) },
@@ -3632,6 +3759,7 @@ async function createApplication(options = {}) {
       accountLimiter.prune(Date.now());
       passwordResetIpLimiter.prune(Date.now());
       passwordResetEmailLimiter.prune(Date.now());
+      telegramBroadcastLimiter.prune(Date.now());
     }, 3600000);
     if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 

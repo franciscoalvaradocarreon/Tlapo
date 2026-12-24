@@ -17,6 +17,9 @@
     requireLocation: false,
     channels: null,
     channelBusy: false,
+    telegramAudience: null,
+    broadcastDraft: '',
+    broadcastBusy: false,
     weekSeq: 0,
     voidPunchId: null,
     revokeLinksEmployee: null
@@ -43,6 +46,7 @@
     'site.updated': 'Ubicación actualizada',
     'settings.updated': 'Preferencia actualizada',
     'channel.updated': 'Canal de mensajería actualizado',
+    'telegram.broadcast': 'Comunicado enviado por Telegram',
     'telegram.linked': 'Chat de Telegram vinculado',
     'telegram.unlinked': 'Chat de Telegram desvinculado',
     'whatsapp.linked': 'WhatsApp vinculado'
@@ -150,7 +154,7 @@
   /* ---------- views ---------- */
 
   function showView(view) {
-    var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'bitacora'];
+    var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'comunicados', 'bitacora'];
     var target = valid.indexOf(view) >= 0 ? view : 'asistencia';
     state.view = target;
     document.querySelectorAll('.view').forEach(function (el) {
@@ -165,6 +169,7 @@
     if (target === 'empleados') loadEmployees();
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
+    else if (target === 'comunicados') loadTelegramAudience();
     else if (target === 'bitacora') loadAudit();
     else if (target === 'asistencia' && !state.weekData) loadWeek(state.weekStart || state.currentWeekStart);
   }
@@ -905,6 +910,112 @@
     }
   }
 
+  /* ---------- Telegram broadcasts ---------- */
+
+  function broadcastChannelIssue(info) {
+    var channel = info.channel || {};
+    if (!channel.configured) return 'El canal de Telegram no está configurado. Pide a la plataforma de Tlapo que complete las credenciales.';
+    if (!channel.enabled) return 'El canal de Telegram está desactivado. Actívalo en Canales para poder enviar comunicados.';
+    if (channel.dryRun) return 'El canal de Telegram está en modo de prueba. Desactiva “No enviar mensajes reales” en Canales antes de enviar.';
+    if (!info.recipients) return 'No hay empleados activos con Telegram vinculado. Pídeles que vinculen su chat desde la app.';
+    return '';
+  }
+
+  function renderTelegramAudience() {
+    var info = state.telegramAudience;
+    var notice = $('broadcast-notice');
+    if (!info) {
+      $('broadcast-audience').textContent = 'No se pudo consultar el canal';
+      $('broadcast-submit').disabled = true;
+      return;
+    }
+    var issue = broadcastChannelIssue(info);
+    notice.textContent = issue;
+    notice.hidden = !issue;
+    var totalLabel = info.activeEmployees === 1 ? 'empleado activo' : 'empleados activos';
+    var origin = info.channel.source === 'platform' ? 'Canal de Tlapo' : 'Canal propio';
+    $('broadcast-audience').textContent = info.recipients + ' de ' + info.activeEmployees + ' ' + totalLabel + ' con Telegram vinculado · ' + origin;
+    $('broadcast-submit').disabled = !!issue || state.broadcastBusy;
+  }
+
+  async function loadTelegramAudience() {
+    $('broadcast-audience').textContent = 'Cargando…';
+    $('broadcast-submit').disabled = true;
+    state.telegramAudience = null;
+    setError('broadcast-error', '');
+    try {
+      state.telegramAudience = await RC.api.get('/api/admin/telegram/audience');
+      renderTelegramAudience();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      state.telegramAudience = null;
+      renderTelegramAudience();
+      RC.toast(error.message || 'No se pudo consultar el canal de Telegram', 'error');
+    }
+  }
+
+  function updateBroadcastCount() {
+    $('broadcast-count').textContent = $('broadcast-message').value.length + ' / 3000';
+  }
+
+  function openBroadcastConfirm(event) {
+    if (event) event.preventDefault();
+    if (state.broadcastBusy) return;
+    setError('broadcast-error', '');
+    setError('broadcast-confirm-error', '');
+    var message = $('broadcast-message').value.trim();
+    if (!message) {
+      setError('broadcast-error', 'Escribe el mensaje del comunicado');
+      $('broadcast-message').focus();
+      return;
+    }
+    if (message.length > 3000) {
+      setError('broadcast-error', 'El mensaje no puede exceder 3000 caracteres');
+      return;
+    }
+    var info = state.telegramAudience;
+    if (!info || broadcastChannelIssue(info)) return;
+    state.broadcastDraft = message;
+    $('broadcast-confirm-sub').textContent = 'Se enviará a ' + info.recipients + ' ' +
+      (info.recipients === 1 ? 'empleado activo' : 'empleados activos') + ' con Telegram vinculado.';
+    $('broadcast-confirm-preview').textContent = message;
+    openDialog('broadcast-confirm-dialog');
+  }
+
+  async function sendTelegramBroadcast() {
+    if (state.broadcastBusy) return;
+    var message = state.broadcastDraft;
+    if (!message) {
+      closeDialog('broadcast-confirm-dialog');
+      return;
+    }
+    state.broadcastBusy = true;
+    $('broadcast-confirm-send').disabled = true;
+    $('broadcast-confirm-send').textContent = 'Enviando…';
+    setError('broadcast-confirm-error', '');
+    try {
+      var result = await RC.api.post('/api/admin/telegram/broadcast', { message: message });
+      state.broadcastBusy = false;
+      closeDialog('broadcast-confirm-dialog');
+      $('broadcast-message').value = '';
+      updateBroadcastCount();
+      state.broadcastDraft = '';
+      if (result.failed) {
+        RC.toast('Comunicado enviado a ' + result.sent + ' de ' + result.total + ' empleados. ' + result.failed + ' fallaron', 'error');
+      } else {
+        RC.toast('Comunicado enviado a ' + result.sent + (result.sent === 1 ? ' empleado' : ' empleados'));
+      }
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('broadcast-confirm-error', error.message || 'No se pudo enviar el comunicado');
+    } finally {
+      state.broadcastBusy = false;
+      $('broadcast-confirm-send').disabled = false;
+      $('broadcast-confirm-send').textContent = 'Enviar ahora';
+      renderTelegramAudience();
+    }
+  }
+
   /* ---------- manual punches ---------- */
 
   async function openPunchDialog() {
@@ -1057,6 +1168,12 @@
         return d.requireLocation ? 'Exigir ubicación: activado' : 'Exigir ubicación: desactivado';
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
+      case 'telegram.broadcast':
+        return [
+          (d.sent || 0) + ' enviados',
+          (d.failed || 0) + ' fallidos',
+          d.total ? 'de ' + d.total : ''
+        ].filter(Boolean).join(' · ');
       case 'telegram.linked':
         return 'Chat de Telegram vinculado';
       case 'telegram.unlinked':
@@ -1208,6 +1325,13 @@
       var button = event.target.closest('[data-channel]');
       if (!button || state.channelBusy) return;
       toggleChannel(button.dataset.channel, button.dataset.enabled === 'true');
+    });
+    $('broadcast-form').addEventListener('submit', openBroadcastConfirm);
+    $('broadcast-message').addEventListener('input', updateBroadcastCount);
+    $('broadcast-confirm-send').addEventListener('click', sendTelegramBroadcast);
+    $('broadcast-confirm-dialog').addEventListener('close', function () {
+      state.broadcastDraft = '';
+      setError('broadcast-confirm-error', '');
     });
     $('sites-table').addEventListener('click', function (event) {
       var button = event.target.closest('[data-edit-site]');
