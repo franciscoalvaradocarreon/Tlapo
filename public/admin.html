@@ -226,41 +226,7 @@
           </section>
         </section>
 
-        <!-- Comunicados -->
-        <section class="view" id="view-comunicados" data-view="comunicados" aria-labelledby="comunicados-title" hidden>
-          <header class="page-head">
-            <div>
-              <h1 id="comunicados-title">Comunicados</h1>
-              <p class="page-sub">Envía un mensaje por Telegram a todo el equipo</p>
-            </div>
-          </header>
-
-          <section class="card" aria-labelledby="broadcast-title">
-            <header class="card-head">
-              <div>
-                <h2 id="broadcast-title">Mensaje por Telegram</h2>
-                <p class="card-sub" id="broadcast-audience">Cargando…</p>
-              </div>
-            </header>
-            <p class="notice" id="broadcast-notice" hidden></p>
-            <form class="broadcast-form" id="broadcast-form" novalidate>
-              <label class="field" for="broadcast-message">
-                <span class="field-label">Mensaje</span>
-                <textarea class="textarea" id="broadcast-message" maxlength="3000" rows="6" placeholder="Escribe el mensaje que quieres enviar al equipo." required></textarea>
-              </label>
-              <div class="broadcast-meta">
-                <span class="field-hint">Se enviará como mensaje de texto de Telegram a los empleados activos con su chat vinculado.</span>
-                <span class="field-hint mono" id="broadcast-count">0 / 3000</span>
-              </div>
-              <p class="form-error" id="broadcast-error" role="alert" hidden></p>
-              <div class="broadcast-actions">
-                <button class="btn btn-primary" id="broadcast-submit" type="submit">Enviar comunicado</button>
-              </div>
-            </form>
-          </section>
-        </section>
-
-        <!-- Bitácora -->
+        <!-- Ubicaciones -->
         <section class="view" id="view-ubicaciones" data-view="ubicaciones" aria-labelledby="ubicaciones-title" hidden>
           <header class="page-head">
             <div>
@@ -333,6 +299,51 @@
               <li>Si un canal está activo pero le faltan credenciales, aparecerá como “Falta configurar” y no podrá registrar marcas hasta que la plataforma las complete.</li>
               <li>Si “Exigir ubicación” está activo en Ubicaciones, el empleado debe compartir su ubicación antes de marcar por cualquiera de los dos canales.</li>
             </ul>
+          </section>
+        </section>
+
+        <!-- Comunicados -->
+        <section class="view" id="view-comunicados" data-view="comunicados" aria-labelledby="comunicados-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="comunicados-title">Comunicados</h1>
+              <p class="page-sub">Envía un mensaje por Telegram a todo el equipo</p>
+            </div>
+          </header>
+
+          <section class="card" aria-labelledby="broadcast-title">
+            <header class="card-head">
+              <div>
+                <h2 id="broadcast-title">Mensaje por Telegram</h2>
+                <p class="card-sub" id="broadcast-audience">Cargando…</p>
+              </div>
+            </header>
+            <p class="notice" id="broadcast-notice" hidden></p>
+            <form class="broadcast-form" id="broadcast-form" novalidate>
+              <label class="field" for="broadcast-message">
+                <span class="field-label">Mensaje</span>
+                <textarea class="textarea" id="broadcast-message" maxlength="3000" rows="6" placeholder="Escribe el mensaje que quieres enviar al equipo." required></textarea>
+              </label>
+              <div class="broadcast-emojis" id="broadcast-emojis" role="group" aria-label="Insertar emojis en el mensaje">
+                <span class="field-hint">Emojis frecuentes</span>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="📢" aria-label="Insertar emoji de megáfono">📢</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="⚠️" aria-label="Insertar emoji de advertencia">⚠️</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="✅" aria-label="Insertar emoji de verificación">✅</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="📅" aria-label="Insertar emoji de calendario">📅</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="⏰" aria-label="Insertar emoji de reloj">⏰</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="🎉" aria-label="Insertar emoji de celebración">🎉</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="👍" aria-label="Insertar emoji de pulgar arriba">👍</button>
+                <button class="btn btn-sm emoji-btn" type="button" data-emoji="🙏" aria-label="Insertar emoji de agradecimiento">🙏</button>
+              </div>
+              <div class="broadcast-meta">
+                <span class="field-hint">Se enviará como mensaje de texto de Telegram a los empleados activos con su chat vinculado.</span>
+                <span class="field-hint mono" id="broadcast-count">0 / 3000</span>
+              </div>
+              <p class="form-error" id="broadcast-error" role="alert" hidden></p>
+              <div class="broadcast-actions">
+                <button class="btn btn-primary" id="broadcast-submit" type="submit">Enviar comunicado</button>
+              </div>
+            </form>
           </section>
         </section>
 

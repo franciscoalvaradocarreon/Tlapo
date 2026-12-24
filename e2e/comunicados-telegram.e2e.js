@@ -42,8 +42,12 @@ test('comunicados: envía por Telegram a todos los empleados activos vinculados'
     await expect(page.locator('#broadcast-audience')).toContainText('2 de 3 empleados activos con Telegram vinculado');
     await expect(page.locator('#broadcast-submit')).toBeEnabled();
 
-    const message = 'Reunión general mañana a las 9:00';
-    await page.locator('#broadcast-message').fill(message);
+    const baseMessage = 'Reunión general mañana a las 9:00 ';
+    const message = 'Reunión general mañana a las 9:00 📅';
+    await page.locator('#broadcast-message').fill(baseMessage);
+    await page.locator('#broadcast-message').press('End');
+    await page.locator('#broadcast-emojis [data-emoji="📅"]').click();
+    await expect(page.locator('#broadcast-message')).toHaveValue(message);
     await expect(page.locator('#broadcast-count')).toHaveText(message.length + ' / 3000');
     await page.locator('#broadcast-submit').click();
     await expect(page.locator('#broadcast-confirm-dialog')).toBeVisible();

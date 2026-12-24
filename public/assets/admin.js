@@ -958,6 +958,22 @@
     $('broadcast-count').textContent = $('broadcast-message').value.length + ' / 3000';
   }
 
+  function insertBroadcastEmoji(emoji) {
+    var input = $('broadcast-message');
+    var start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    var end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
+    if (input.value.length - (end - start) + emoji.length > 3000) {
+      setError('broadcast-error', 'El mensaje no puede exceder 3000 caracteres');
+      return;
+    }
+    input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
+    var caret = start + emoji.length;
+    input.focus();
+    if (typeof input.setSelectionRange === 'function') input.setSelectionRange(caret, caret);
+    updateBroadcastCount();
+    setError('broadcast-error', '');
+  }
+
   function openBroadcastConfirm(event) {
     if (event) event.preventDefault();
     if (state.broadcastBusy) return;
@@ -1328,6 +1344,13 @@
     });
     $('broadcast-form').addEventListener('submit', openBroadcastConfirm);
     $('broadcast-message').addEventListener('input', updateBroadcastCount);
+    $('broadcast-emojis').addEventListener('mousedown', function (event) {
+      if (event.target.closest('[data-emoji]')) event.preventDefault();
+    });
+    $('broadcast-emojis').addEventListener('click', function (event) {
+      var button = event.target.closest('[data-emoji]');
+      if (button) insertBroadcastEmoji(button.dataset.emoji);
+    });
     $('broadcast-confirm-send').addEventListener('click', sendTelegramBroadcast);
     $('broadcast-confirm-dialog').addEventListener('close', function () {
       state.broadcastDraft = '';

@@ -66,7 +66,9 @@ test('comunicados: Telegram envía solo a empleados activos con chat vinculado',
     assert.equal(response.status, 400);
     assert.equal(ctx.telegramSent.length, 0);
 
-    response = await admin.post('/api/admin/telegram/broadcast', { message: '  Reunión mañana a las 9  ' });
+    const notice = '  Reunión mañana a las 9 📢  ';
+    const expectedNotice = 'Reunión mañana a las 9 📢';
+    response = await admin.post('/api/admin/telegram/broadcast', { message: notice });
     assert.equal(response.status, 200, JSON.stringify(response.data));
     assert.equal(response.data.total, 2);
     assert.equal(response.data.sent, 2);
@@ -75,8 +77,8 @@ test('comunicados: Telegram envía solo a empleados activos con chat vinculado',
 
     const byChat = new Map(ctx.telegramSent.map((item) => [String(item.chatId), item]));
     assert.deepEqual([...byChat.keys()].sort(), ['7001', '7002']);
-    assert.equal(byChat.get('7001').text, 'Reunión mañana a las 9');
-    assert.equal(byChat.get('7002').text, 'Reunión mañana a las 9');
+    assert.equal(byChat.get('7001').text, expectedNotice);
+    assert.equal(byChat.get('7002').text, expectedNotice);
 
     const audit = await ctx.app.db.prepare(
       "SELECT details FROM audit_log WHERE company_id = ? AND action = 'telegram.broadcast'"
@@ -86,8 +88,9 @@ test('comunicados: Telegram envía solo a empleados activos con chat vinculado',
     assert.equal(details.total, 2);
     assert.equal(details.sent, 2);
     assert.equal(details.failed, 0);
-    assert.equal(details.messageLength, 'Reunión mañana a las 9'.length);
+    assert.equal(details.messageLength, expectedNotice.length);
     assert.equal(JSON.stringify(details).includes('Reunión'), false);
+    assert.equal(JSON.stringify(details).includes('📢'), false);
 
     response = await admin.patch('/api/admin/channels', { channel: 'telegram', enabled: false });
     assert.equal(response.status, 200, JSON.stringify(response.data));
