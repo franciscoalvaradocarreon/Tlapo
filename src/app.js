@@ -27,6 +27,8 @@ const PLATFORM_LOGIN_CHALLENGE_TTL_MS = 5 * 60000;
 const PLATFORM_LOGIN_CHALLENGE_MAX_ATTEMPTS = 5;
 const PLATFORM_RECOVERY_CODE_COUNT = 8;
 const TELEGRAM_BROADCAST_MAX_LENGTH = 3000;
+const TELEGRAM_BROADCAST_CAPTION_MAX_LENGTH = 1024;
+const TELEGRAM_BROADCAST_BODY_LIMIT = 8 * 1024 * 1024;
 const TELEGRAM_BROADCAST_INTERVAL_MS = 35;
 
 const MIME = {
@@ -1803,8 +1805,19 @@ async function createApplication(options = {}) {
       const adminCtx = await requireAdmin(req);
       const message = body && typeof body.message === 'string' ? body.message.trim() : '';
       if (!message) throw new HttpError(400, 'invalid', 'Escribe el mensaje del comunicado');
-      if (message.length > TELEGRAM_BROADCAST_MAX_LENGTH) {
-        throw new HttpError(400, 'invalid', 'El mensaje no puede exceder ' + TELEGRAM_BROADCAST_MAX_LENGTH + ' caracteres');
+      const rawImage = body && typeof body.imageDataUrl === 'string' && body.imageDataUrl ? body.imageDataUrl : null;
+      let image = null;
+      if (rawImage) {
+        image = validators.normalizeImageDataUrl(rawImage, validators.MAX_MESSAGE_IMAGE_BYTES);
+        if (!image) {
+          throw new HttpError(400, 'invalid_image', 'La imagen adjunta debe ser JPG, PNG o WebP y no exceder 5 MB');
+        }
+      }
+      const maxLength = image ? TELEGRAM_BROADCAST_CAPTION_MAX_LENGTH : TELEGRAM_BROADCAST_MAX_LENGTH;
+      if (message.length > maxLength) {
+        throw new HttpError(400, 'invalid', image
+          ? 'El mensaje con imagen no puede exceder ' + TELEGRAM_BROADCAST_CAPTION_MAX_LENGTH + ' caracteres'
+          : 'El mensaje no puede exceder ' + TELEGRAM_BROADCAST_MAX_LENGTH + ' caracteres');
       }
       if (!telegramBroadcastLimiter.tryAcquire('telegram-broadcast|' + company.id)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados comunicados. Espera un momento antes de enviar otro');
@@ -1832,6 +1845,13 @@ async function createApplication(options = {}) {
       if (!recipients.length) {
         throw new HttpError(409, 'no_recipients', 'No hay empleados activos con Telegram vinculado');
       }
+      const photo = image
+        ? {
+          buffer: image.buffer,
+          mime: image.mime,
+          name: 'comunicado.' + (image.mime === 'image/png' ? 'png' : image.mime === 'image/webp' ? 'webp' : 'jpg')
+        }
+        : null;
       telegramBroadcastLocks.add(company.id);
       let sent = 0;
       const failures = [];
@@ -1839,7 +1859,7 @@ async function createApplication(options = {}) {
         for (let i = 0; i < recipients.length; i += 1) {
           const recipient = recipients[i];
           try {
-            await telegram.sendTelegramReply(runtime, { chatId: recipient.chat_id, text: message });
+            await telegram.sendTelegramReply(runtime, { chatId: recipient.chat_id, text: message, photo });
             sent += 1;
           } catch (error) {
             failures.push({
@@ -1868,7 +1888,9 @@ async function createApplication(options = {}) {
           total: recipients.length,
           sent,
           failed: failures.length,
-          messageLength: message.length
+          messageLength: message.length,
+          withImage: !!image,
+          imageBytes: image ? image.bytes : 0
         },
         ip: clientIp(req),
         at: currentMs()
@@ -3502,7 +3524,7 @@ async function createApplication(options = {}) {
       { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req) },
-      { method: 'POST', pattern: compilePattern('/api/admin/telegram/broadcast'), scope: 'tenant', handler: async (ctx) => adminSendTelegramBroadcast(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/telegram/broadcast'), scope: 'tenant', handler: async (ctx) => adminSendTelegramBroadcast(ctx.req, await readJson(ctx.req, TELEGRAM_BROADCAST_BODY_LIMIT)) },
       { method: 'POST', pattern: compilePattern('/api/admin/password'), scope: 'tenant', handler: async (ctx) => adminChangePassword(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/export'), scope: 'tenant', handler: async (ctx) => adminExport(ctx.req, ctx.res, ctx.url) },
       { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappVerify(ctx.req, ctx.res, ctx.url) },

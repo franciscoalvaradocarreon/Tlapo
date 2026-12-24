@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const telegram = require('../src/telegram');
 
 const {
   startApp,
@@ -11,6 +12,9 @@ const {
   createEmployee,
   configureTelegram
 } = require('./helpers');
+
+const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZkysAAAAASUVORK5CYII=';
+const TINY_PNG_DATA_URL = 'data:image/png;base64,' + TINY_PNG_BASE64;
 
 async function linkTelegram(ctx, companyId, employeeId, chatId) {
   await ctx.app.db.prepare(
@@ -92,6 +96,49 @@ test('comunicados: Telegram envía solo a empleados activos con chat vinculado',
     assert.equal(JSON.stringify(details).includes('Reunión'), false);
     assert.equal(JSON.stringify(details).includes('📢'), false);
 
+    response = await admin.post('/api/admin/telegram/broadcast', {
+      message: 'Imagen inválida',
+      imageDataUrl: 'data:text/plain;base64,aGVsbG8='
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.data.code, 'invalid_image');
+    response = await admin.post('/api/admin/telegram/broadcast', {
+      message: 'x'.repeat(1025),
+      imageDataUrl: TINY_PNG_DATA_URL
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.data.code, 'invalid');
+    assert.equal(ctx.telegramSent.length, 2);
+
+    const withImageText = 'Aviso con imagen 📅';
+    response = await admin.post('/api/admin/telegram/broadcast', {
+      message: withImageText,
+      imageDataUrl: TINY_PNG_DATA_URL
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.total, 2);
+    assert.equal(response.data.sent, 2);
+    assert.equal(ctx.telegramSent.length, 4);
+    const photoMessages = ctx.telegramSent.slice(2);
+    assert.deepEqual(photoMessages.map((item) => String(item.chatId)).sort(), ['7001', '7002']);
+    for (const item of photoMessages) {
+      assert.equal(item.text, withImageText);
+      assert.ok(item.photo, 'el envío debe incluir la foto');
+      assert.equal(item.photo.mime, 'image/png');
+      assert.equal(item.photo.name, 'comunicado.png');
+      assert.equal(Buffer.compare(item.photo.buffer, Buffer.from(TINY_PNG_BASE64, 'base64')), 0);
+    }
+    const audits = await ctx.app.db.prepare(
+      "SELECT details FROM audit_log WHERE company_id = ? AND action = 'telegram.broadcast'"
+    ).all(company.company.id);
+    const auditDetails = audits.map((row) => typeof row.details === 'string' ? JSON.parse(row.details) : row.details);
+    const imageAudit = auditDetails.find((item) => item.withImage === true);
+    assert.ok(imageAudit, 'el envío con imagen debe quedar marcado en la bitácora');
+    assert.equal(imageAudit.total, 2);
+    assert.equal(imageAudit.sent, 2);
+    assert.equal(imageAudit.imageBytes, Buffer.from(TINY_PNG_BASE64, 'base64').length);
+    assert.equal(imageAudit.messageLength, withImageText.length);
+
     response = await admin.patch('/api/admin/channels', { channel: 'telegram', enabled: false });
     assert.equal(response.status, 200, JSON.stringify(response.data));
     response = await admin.post('/api/admin/telegram/broadcast', { message: 'No debe enviarse' });
@@ -103,9 +150,42 @@ test('comunicados: Telegram envía solo a empleados activos con chat vinculado',
     response = await admin.post('/api/admin/telegram/broadcast', { message: 'No debe enviarse' });
     assert.equal(response.status, 409);
     assert.equal(response.data.code, 'telegram_dry_run');
-    assert.equal(ctx.telegramSent.length, 2);
+    assert.equal(ctx.telegramSent.length, 4);
   } finally {
     await ctx.close();
+  }
+});
+
+test('comunicados: Telegram envía la imagen por sendPhoto como multipart', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      captured = { url: String(url), init: init };
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 42 } }) };
+    };
+    const buffer = Buffer.from(TINY_PNG_BASE64, 'base64');
+    const result = await telegram.sendTelegramReply(
+      { token: '123456:test-token' },
+      {
+        chatId: '7001',
+        text: 'Aviso con imagen 📅',
+        photo: { buffer: buffer, mime: 'image/png', name: 'comunicado.png' }
+      }
+    );
+    assert.equal(result.message_id, 42);
+    assert.match(captured.url, /\/bot123456:test-token\/sendPhoto$/);
+    assert.equal(captured.init.method, 'POST');
+    assert.ok(captured.init.body instanceof FormData);
+    assert.equal(captured.init.body.get('chat_id'), '7001');
+    assert.equal(captured.init.body.get('caption'), 'Aviso con imagen 📅');
+    const sentPhoto = captured.init.body.get('photo');
+    assert.ok(sentPhoto);
+    assert.equal(sentPhoto.type, 'image/png');
+    assert.equal(sentPhoto.name, 'comunicado.png');
+    assert.deepEqual(Buffer.from(await sentPhoto.arrayBuffer()), buffer);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

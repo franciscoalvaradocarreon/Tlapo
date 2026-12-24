@@ -1,6 +1,7 @@
 'use strict';
 
 const MAX_LOGO_BYTES = 512 * 1024;
+const MAX_MESSAGE_IMAGE_BYTES = 5 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function normalizePhone(raw, country = 'MX') {
@@ -66,13 +67,13 @@ function hasLogoSignature(mime, buffer) {
   return false;
 }
 
-function normalizeLogoDataUrl(value) {
+function normalizeImageDataUrl(value, maxBytes = MAX_MESSAGE_IMAGE_BYTES) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'string') return null;
   const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match) return null;
   const buffer = Buffer.from(match[2], 'base64');
-  if (!buffer.length || buffer.length > MAX_LOGO_BYTES) return null;
+  if (!buffer.length || buffer.length > maxBytes) return null;
   if (!hasLogoSignature(match[1], buffer)) return null;
   return {
     mime: match[1],
@@ -80,6 +81,10 @@ function normalizeLogoDataUrl(value) {
     bytes: buffer.length,
     buffer
   };
+}
+
+function normalizeLogoDataUrl(value) {
+  return normalizeImageDataUrl(value, MAX_LOGO_BYTES);
 }
 
 module.exports = {
@@ -91,5 +96,7 @@ module.exports = {
   normalizeEmail,
   cleanText,
   MAX_LOGO_BYTES,
-  normalizeLogoDataUrl
+  MAX_MESSAGE_IMAGE_BYTES,
+  normalizeLogoDataUrl,
+  normalizeImageDataUrl
 };

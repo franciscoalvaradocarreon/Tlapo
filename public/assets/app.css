@@ -589,6 +589,12 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .broadcast-emojis { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .broadcast-emojis .field-hint { margin-right: 4px; }
 .emoji-btn { width: 36px; padding: 0; font-size: 16px; line-height: 1; }
+.broadcast-attach { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.broadcast-image-preview { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.broadcast-image-preview img { width: 120px; height: 90px; flex: none; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.broadcast-image-info { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.broadcast-image-info .field-hint { overflow-wrap: anywhere; }
+.broadcast-confirm-image { display: block; max-width: 100%; max-height: 240px; margin-bottom: 12px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
 .broadcast-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .broadcast-actions { display: flex; justify-content: flex-end; }
 #broadcast-confirm-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }

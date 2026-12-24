@@ -5,6 +5,8 @@ process.env.TEST_DATABASE_URL = process.env.TEST_DATABASE_URL || process.env.DAT
 const { test, expect } = require('@playwright/test');
 const helpers = require('../tests/helpers');
 
+const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZkysAAAAASUVORK5CYII=';
+
 test('comunicados: envía por Telegram a todos los empleados activos vinculados', async ({ page }) => {
   test.setTimeout(120000);
   const ctx = await helpers.startApp();
@@ -49,24 +51,50 @@ test('comunicados: envía por Telegram a todos los empleados activos vinculados'
     await page.locator('#broadcast-emojis [data-emoji="📅"]').click();
     await expect(page.locator('#broadcast-message')).toHaveValue(message);
     await expect(page.locator('#broadcast-count')).toHaveText(message.length + ' / 3000');
+
+    const imageFile = {
+      name: 'aviso.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(TINY_PNG_BASE64, 'base64')
+    };
+    await page.locator('#broadcast-image').setInputFiles(imageFile);
+    await expect(page.locator('#broadcast-image-preview')).toBeVisible();
+    await expect(page.locator('#broadcast-image-name')).toContainText('aviso.png');
+    await expect(page.locator('#broadcast-count')).toHaveText(message.length + ' / 1024');
+    await page.locator('#broadcast-image-remove').click();
+    await expect(page.locator('#broadcast-image-preview')).toBeHidden();
+    await expect(page.locator('#broadcast-count')).toHaveText(message.length + ' / 3000');
+    await page.locator('#broadcast-image').setInputFiles(imageFile);
+    await expect(page.locator('#broadcast-image-preview')).toBeVisible();
+
     await page.locator('#broadcast-submit').click();
     await expect(page.locator('#broadcast-confirm-dialog')).toBeVisible();
     await expect(page.locator('#broadcast-confirm-sub')).toContainText('2 empleados activos');
     await expect(page.locator('#broadcast-confirm-preview')).toHaveText(message);
+    await expect(page.locator('#broadcast-confirm-image')).toBeVisible();
+    await expect(page.locator('#broadcast-confirm-image')).toHaveAttribute('src', /^data:image\/png;base64,/);
     await page.locator('#broadcast-confirm-send').click();
     await expect(page.locator('#broadcast-confirm-dialog')).toBeHidden();
     await expect(page.locator('#broadcast-message')).toHaveValue('');
+    await expect(page.locator('#broadcast-image-preview')).toBeHidden();
+    await expect(page.locator('#broadcast-image')).toHaveValue('');
     await expect.poll(() => ctx.telegramSent.length).toBe(2);
     expect(ctx.telegramSent.map((item) => String(item.chatId)).sort()).toEqual(['9001', '9002']);
-    expect(ctx.telegramSent.map((item) => item.text)).toEqual([
-      message,
-      message
-    ]);
+    for (const item of ctx.telegramSent) {
+      expect(item.text).toBe(message);
+      expect(item.photo).toBeTruthy();
+      expect(item.photo.mime).toBe('image/png');
+      expect(item.photo.name).toBe('comunicado.png');
+      expect(Buffer.compare(item.photo.buffer, Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(0);
+    }
 
     const audit = await ctx.app.db.prepare(
       "SELECT details FROM audit_log WHERE company_id = ? AND action = 'telegram.broadcast'"
     ).get(created.company.id);
     expect(audit).toBeTruthy();
+    const auditDetails = typeof audit.details === 'string' ? JSON.parse(audit.details) : audit.details;
+    expect(auditDetails.withImage).toBe(true);
+    expect(auditDetails.imageBytes).toBe(Buffer.from(TINY_PNG_BASE64, 'base64').length);
 
     await page.locator('.nav-item[data-view="bitacora"]').click();
     await expect(page.locator('#audit-table')).toContainText('Comunicado enviado por Telegram');

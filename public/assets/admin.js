@@ -19,6 +19,7 @@
     channelBusy: false,
     telegramAudience: null,
     broadcastDraft: '',
+    broadcastImage: null,
     broadcastBusy: false,
     weekSeq: 0,
     voidPunchId: null,
@@ -954,16 +955,25 @@
     }
   }
 
+  function broadcastMessageLimit() {
+    return state.broadcastImage ? 1024 : 3000;
+  }
+
   function updateBroadcastCount() {
-    $('broadcast-count').textContent = $('broadcast-message').value.length + ' / 3000';
+    var input = $('broadcast-message');
+    var limit = broadcastMessageLimit();
+    input.maxLength = limit;
+    $('broadcast-count').textContent = input.value.length + ' / ' + limit;
   }
 
   function insertBroadcastEmoji(emoji) {
     var input = $('broadcast-message');
     var start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
     var end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
-    if (input.value.length - (end - start) + emoji.length > 3000) {
-      setError('broadcast-error', 'El mensaje no puede exceder 3000 caracteres');
+    if (input.value.length - (end - start) + emoji.length > broadcastMessageLimit()) {
+      setError('broadcast-error', state.broadcastImage
+        ? 'El mensaje con imagen no puede exceder 1024 caracteres'
+        : 'El mensaje no puede exceder 3000 caracteres');
       return;
     }
     input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
@@ -972,6 +982,52 @@
     if (typeof input.setSelectionRange === 'function') input.setSelectionRange(caret, caret);
     updateBroadcastCount();
     setError('broadcast-error', '');
+  }
+
+  function formatImageBytes(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function clearBroadcastImage() {
+    state.broadcastImage = null;
+    $('broadcast-image').value = '';
+    $('broadcast-image-preview').hidden = true;
+    $('broadcast-image-thumb').removeAttribute('src');
+    $('broadcast-image-name').textContent = '';
+    updateBroadcastCount();
+  }
+
+  function showBroadcastImageError(message) {
+    clearBroadcastImage();
+    setError('broadcast-error', message);
+  }
+
+  function setBroadcastImage(file) {
+    if (['image/jpeg', 'image/png', 'image/webp'].indexOf(file.type) < 0) {
+      showBroadcastImageError('La imagen debe ser JPG, PNG o WebP');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showBroadcastImageError('La imagen no puede exceder 5 MB');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      if (typeof reader.result !== 'string' || !/^data:image\/(?:png|jpeg|webp);base64,/.test(reader.result)) {
+        showBroadcastImageError('No se pudo leer la imagen');
+        return;
+      }
+      state.broadcastImage = { name: file.name || 'Imagen', dataUrl: reader.result };
+      $('broadcast-image-thumb').src = reader.result;
+      $('broadcast-image-name').textContent = (file.name || 'Imagen') + ' · ' + formatImageBytes(file.size);
+      $('broadcast-image-preview').hidden = false;
+      setError('broadcast-error', '');
+      updateBroadcastCount();
+    };
+    reader.onerror = function () { showBroadcastImageError('No se pudo leer la imagen'); };
+    reader.readAsDataURL(file);
   }
 
   function openBroadcastConfirm(event) {
@@ -985,8 +1041,10 @@
       $('broadcast-message').focus();
       return;
     }
-    if (message.length > 3000) {
-      setError('broadcast-error', 'El mensaje no puede exceder 3000 caracteres');
+    if (message.length > broadcastMessageLimit()) {
+      setError('broadcast-error', state.broadcastImage
+        ? 'El mensaje con imagen no puede exceder 1024 caracteres'
+        : 'El mensaje no puede exceder 3000 caracteres');
       return;
     }
     var info = state.telegramAudience;
@@ -995,6 +1053,14 @@
     $('broadcast-confirm-sub').textContent = 'Se enviará a ' + info.recipients + ' ' +
       (info.recipients === 1 ? 'empleado activo' : 'empleados activos') + ' con Telegram vinculado.';
     $('broadcast-confirm-preview').textContent = message;
+    var confirmImage = $('broadcast-confirm-image');
+    if (state.broadcastImage) {
+      confirmImage.src = state.broadcastImage.dataUrl;
+      confirmImage.hidden = false;
+    } else {
+      confirmImage.removeAttribute('src');
+      confirmImage.hidden = true;
+    }
     openDialog('broadcast-confirm-dialog');
   }
 
@@ -1010,11 +1076,13 @@
     $('broadcast-confirm-send').textContent = 'Enviando…';
     setError('broadcast-confirm-error', '');
     try {
-      var result = await RC.api.post('/api/admin/telegram/broadcast', { message: message });
+      var payload = { message: message };
+      if (state.broadcastImage) payload.imageDataUrl = state.broadcastImage.dataUrl;
+      var result = await RC.api.post('/api/admin/telegram/broadcast', payload);
       state.broadcastBusy = false;
       closeDialog('broadcast-confirm-dialog');
       $('broadcast-message').value = '';
-      updateBroadcastCount();
+      clearBroadcastImage();
       state.broadcastDraft = '';
       if (result.failed) {
         RC.toast('Comunicado enviado a ' + result.sent + ' de ' + result.total + ' empleados. ' + result.failed + ' fallaron', 'error');
@@ -1351,10 +1419,22 @@
       var button = event.target.closest('[data-emoji]');
       if (button) insertBroadcastEmoji(button.dataset.emoji);
     });
+    $('broadcast-image-btn').addEventListener('click', function () { $('broadcast-image').click(); });
+    $('broadcast-image').addEventListener('change', function (event) {
+      var file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (file) setBroadcastImage(file);
+    });
+    $('broadcast-image-remove').addEventListener('click', function () {
+      clearBroadcastImage();
+      setError('broadcast-error', '');
+    });
     $('broadcast-confirm-send').addEventListener('click', sendTelegramBroadcast);
     $('broadcast-confirm-dialog').addEventListener('close', function () {
       state.broadcastDraft = '';
       setError('broadcast-confirm-error', '');
+      $('broadcast-confirm-image').hidden = true;
+      $('broadcast-confirm-image').removeAttribute('src');
     });
     $('sites-table').addEventListener('click', function (event) {
       var button = event.target.closest('[data-edit-site]');

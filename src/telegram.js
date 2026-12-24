@@ -391,17 +391,46 @@ async function callTelegramApi(config, method, payload, signal) {
   return data.result;
 }
 
+async function callTelegramApiMultipart(config, method, form, signal) {
+  if (!config.token) throw new Error('Telegram no está configurado');
+  const response = await fetch(TELEGRAM_API_BASE + '/bot' + config.token + '/' + method, {
+    method: 'POST',
+    body: form,
+    signal
+  });
+  let data = null;
+  try { data = await response.json(); } catch (_) { data = null; }
+  if (!response.ok || !data || data.ok !== true) {
+    const error = new Error(
+      'Telegram API (' + method + '): ' + (data && data.description ? data.description : 'HTTP ' + response.status)
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return data.result;
+}
+
 async function sendTelegramReply(config, replyItem) {
   if (typeof config.send === 'function') {
-    return config.send({
+    const reply = {
       chatId: replyItem.chatId,
       text: replyItem.text,
       replyMarkup: replyItem.replyMarkup || null
-    });
+    };
+    if (replyItem.photo) reply.photo = replyItem.photo;
+    return config.send(reply);
   }
   if (config.dryRun || !config.token) {
     console.log('[telegram] (sin envío real) respuesta omitida (' + String(replyItem.text || '').length + ' caracteres)');
     return { ok: true, dryRun: true };
+  }
+  if (replyItem.photo) {
+    const photo = replyItem.photo;
+    const form = new FormData();
+    form.set('chat_id', String(replyItem.chatId));
+    if (replyItem.text) form.set('caption', replyItem.text);
+    form.set('photo', new Blob([photo.buffer], { type: photo.mime }), photo.name || 'comunicado');
+    return callTelegramApiMultipart(config, 'sendPhoto', form);
   }
   const payload = {
     chat_id: replyItem.chatId,
