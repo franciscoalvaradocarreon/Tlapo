@@ -526,10 +526,16 @@
     }
     var sortedPairs = report.pairs.slice().sort(function (a, b) { return a.inAt - b.inAt; });
     var rows = sortedPairs.map(function (pair) {
+      var inTimeHtml = pair.inTime + (pair.inAlternative
+        ? '<span class="cell-sub">Alternativo ' + (pair.inAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+        : '');
+      var outTimeHtml = pair.open ? 'En curso' : pair.outTime + (pair.outAlternative
+        ? '<span class="cell-sub">Alternativo ' + (pair.outAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+        : '');
       return '<tr>' +
         '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
-        '<td class="tbl-time">' + pair.inTime + '</td>' +
-        '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + (pair.open ? 'En curso' : pair.outTime) + '</td>' +
+        '<td class="tbl-time">' + inTimeHtml + '</td>' +
+        '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
         '<td class="num tbl-hours">' + (pair.open ? '—' : RC.time.formatHours(pair.totalMs)) + '</td>' +
         '</tr>';
     }).join('');

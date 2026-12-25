@@ -57,6 +57,16 @@ La hora de cada marca la asigna el servidor del sistema. No se requiere biometr�
 - La aceptación se registra con la versión del reporte. Si después cambia, se deberá revisar y aceptar de nuevo.
 - Cualquier corrección posterior debe seguir el mismo procedimiento y quedar documentada.
 
+### 6.1 Registro alternativo y contingencia
+
+- Cuando por una causa justificada no sea posible usar la app, el kiosco, WhatsApp o Telegram, una persona administradora activa podrá capturar un **registro alternativo** desde Administración → Asistencia → Agregar registro.
+- El alta debe indicar la fecha y hora reales de la entrada o salida, el motivo de la contingencia, la evidencia disponible (reporte de falla, correo, folio o constancia) y el nombre de la persona responsable de la captura.
+- El registro alternativo se distingue de una corrección ordinaria y queda marcado como **pendiente de regularización**. Se usa solo como excepción; no sustituye la marcación normal.
+- Cuando el sistema vuelva a operar, administración revisará cada registro pendiente y lo **regularizará** con una nota. La regularización es un movimiento posterior: no edita ni borra el registro original ni su evidencia.
+- Si el registro alternativo no procede, se anula con motivo conforme a la sección 6; no se elimina.
+- Solo las personas administradoras activas de la empresa pueden capturar o regularizar estos registros. Empleados, kiosco y usuarios de otras empresas no tienen acceso a esas acciones; cada alta y regularización queda en la bitácora.
+- Los reportes y exportaciones muestran si una marca es alternativa y si está pendiente o regularizada. La aceptación semanal aplica una vez revisado el reporte.
+
 ## 7. Protección de datos y conservación
 
 - Los datos se usan para el registro de jornada, control de asistencia, cálculo de horas y fines laborales relacionados, además de los previstos en el aviso de privacidad.

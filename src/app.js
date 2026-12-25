@@ -643,6 +643,14 @@ async function createApplication(options = {}) {
         source: p.source,
         status: p.status,
         note: p.note || null,
+        alternative: !!p.alternative,
+        alternativeEvidence: p.alternative_evidence || null,
+        alternativeResponsible: p.alternative_responsible || null,
+        regularized: !!p.regularized,
+        regularizedAt: p.regularized_at || null,
+        regularizedBy: p.regularized_by || null,
+        regularizationNote: p.regularization_note || null,
+        alternativeStatus: !p.alternative ? 'not_applicable' : (p.regularized ? 'regularized' : 'pending'),
         voidReason: p.void_reason || null,
         createdAt: p.created_at,
         voidedAt: p.voided_at || null
@@ -1741,12 +1749,28 @@ async function createApplication(options = {}) {
       const at = time.dateTimeToMs(String(body.date || ''), String(body.time || ''), company.timezone);
       if (at === null) throw new HttpError(400, 'invalid', 'La fecha o la hora no son válidas');
       const reason = textField(body.reason, 'El motivo', { min: 3, max: 300 });
+      let alternative = false;
+      if (body.alternative !== undefined) {
+        if (typeof body.alternative !== 'boolean') {
+          throw new HttpError(400, 'invalid', 'El indicador de registro alternativo debe ser verdadero o falso');
+        }
+        alternative = body.alternative;
+      }
+      let evidence = null;
+      let responsible = null;
+      if (alternative) {
+        evidence = textField(body.evidence, 'La evidencia', { min: 3, max: 300 });
+        responsible = textField(body.responsible, 'El responsable de la captura', { min: 3, max: 150 });
+      }
       const result = await domain.insertManualPunch(db, {
         companyId: company.id,
         employeeId,
         kind: body.kind,
         at,
         note: reason,
+        alternative,
+        evidence,
+        responsible,
         adminId: adminCtx.admin.id,
         ip: clientIp(req),
         now: currentMs(),
@@ -1778,6 +1802,39 @@ async function createApplication(options = {}) {
         throw new HttpError(status, result.error || 'error', result.message || 'No se pudo anular la marca');
       }
       return { status: 200, body: { ok: true, punch: serializePunch(result.punch) } };
+    }
+
+    async function adminRegularizeAlternativePunch(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de marca inválido');
+      const note = textField(body.note, 'La nota de regularización', { min: 3, max: 300 });
+      const result = await domain.regularizeAlternativePunch(db, {
+        companyId: company.id,
+        punchId: id,
+        note,
+        adminId: adminCtx.admin.id,
+        ip: clientIp(req),
+        now: currentMs()
+      });
+      if (!result.ok) {
+        const status = result.error === 'not_found' ? 404 : result.error === 'missing_note' ? 400 : 409;
+        throw new HttpError(status, result.error || 'error', result.message || 'No se pudo regularizar el registro');
+      }
+      const regularizingAdmin = await db.prepare(
+        'SELECT username FROM admins WHERE company_id = ? AND id = ?'
+      ).get(company.id, result.regularization.adminId);
+      const punch = serializePunch(Object.assign({}, result.punch, {
+        regularized: true,
+        regularized_at: result.regularization.regularizedAt,
+        regularized_by: regularizingAdmin ? regularizingAdmin.username : adminCtx.admin.username,
+        regularization_note: result.regularization.note
+      }));
+      return {
+        status: 200,
+        body: { ok: true, already: result.already, punch, regularization: result.regularization }
+      };
     }
 
     async function adminAudit(req, url) {
@@ -2185,7 +2242,15 @@ async function createApplication(options = {}) {
       const externalByEmployee = new Map();
       const unknownByEmployee = new Map();
       const sitesByEmployee = new Map();
+      const alternativeByEmployee = new Map();
       for (const p of data.punches) {
+        if (p.alternative) {
+          const alt = alternativeByEmployee.get(p.employeeId) || { total: 0, pending: 0, regularized: 0 };
+          alt.total += 1;
+          if (p.regularized) alt.regularized += 1;
+          else if (p.status === 'active') alt.pending += 1;
+          alternativeByEmployee.set(p.employeeId, alt);
+        }
         if (p.status === 'active' && p.siteName) {
           const label = p.siteName + (p.siteAddress ? ' — ' + p.siteAddress : '');
           const labels = sitesByEmployee.get(p.employeeId) || new Set();
@@ -2202,10 +2267,11 @@ async function createApplication(options = {}) {
       }
 
       if (type === 'summary') {
-        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo'].join(';'));
+        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo', 'Registros alternativos', 'Alternativos pendientes', 'Alternativos regularizados'].join(';'));
         const reports = data.employees.filter((r) => r.pairs.length > 0 && (!employeeFilter || r.employee.id === employeeFilter));
         for (const report of reports) {
           const acc = report.acceptance;
+          const alt = alternativeByEmployee.get(report.employee.id) || { total: 0, pending: 0, regularized: 0 };
           lines.push([
             report.weekStart,
             report.weekEnd,
@@ -2224,12 +2290,15 @@ async function createApplication(options = {}) {
             company.legal_address || '',
             company.legal_representative || '',
             report.employee.role || '',
-            Array.from(sitesByEmployee.get(report.employee.id) || []).sort().join(' | ')
+            Array.from(sitesByEmployee.get(report.employee.id) || []).sort().join(' | '),
+            String(alt.total),
+            String(alt.pending),
+            String(alt.regularized)
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_resumen_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
       } else {
-        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro'].join(';'));
+        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro', 'Registro alternativo', 'Estado de regularización', 'Evidencia', 'Responsable de la captura', 'Regularizado por', 'Fecha de regularización', 'Nota de regularización'].join(';'));
         const punches = data.punches.filter((p) => !employeeFilter || p.employeeId === employeeFilter);
         for (const p of punches) {
           lines.push([
@@ -2239,7 +2308,7 @@ async function createApplication(options = {}) {
             p.employeeName,
             p.kind === 'in' ? 'Entrada' : 'Salida',
             p.status === 'voided' ? 'Anulada' : 'Activa',
-            sourceLabel(p.source),
+            p.alternative ? 'Registro alternativo' : sourceLabel(p.source),
             geo.locationFullLabel(p.locationKind, p.locationLabel),
             p.lat === null || p.lat === undefined ? '' : p.lat,
             p.lon === null || p.lon === undefined ? '' : p.lon,
@@ -2253,7 +2322,14 @@ async function createApplication(options = {}) {
             company.legal_representative || '',
             p.employeeRole || '',
             p.siteName || '',
-            p.siteAddress || ''
+            p.siteAddress || '',
+            p.alternative ? 'Sí' : 'No',
+            !p.alternative ? 'No aplica' : (p.regularized ? 'Regularizado' : 'Pendiente'),
+            p.alternativeEvidence || '',
+            p.alternativeResponsible || '',
+            p.regularizedBy || '',
+            p.regularizedAt ? time.isoLocal(p.regularizedAt, company.timezone) : '',
+            p.regularizationNote || ''
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_marcas_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
@@ -3633,6 +3709,7 @@ async function createApplication(options = {}) {
         { method: 'POST', pattern: compilePattern('/api/admin/employees/:id/revoke-links'), scope: 'tenant', handler: async (ctx) => adminRevokeEmployeeLinks(ctx.req, ctx.params) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches'), scope: 'tenant', handler: async (ctx) => adminCreateManualPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/void'), scope: 'tenant', handler: async (ctx) => adminVoidPunch(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/regularize'), scope: 'tenant', handler: async (ctx) => adminRegularizeAlternativePunch(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/audit'), scope: 'tenant', handler: async (ctx) => adminAudit(ctx.req, ctx.url) },
       { method: 'GET', pattern: compilePattern('/api/admin/integrity'), scope: 'tenant', handler: async (ctx) => adminIntegrity(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/admin/integrity/report'), scope: 'tenant', handler: async (ctx) => adminVerifyReportIntegrity(ctx.req, await readJson(ctx.req)) },

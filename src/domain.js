@@ -236,6 +236,9 @@ async function insertManualPunch(db, options) {
     at,
     note,
     adminId,
+    alternative = false,
+    evidence = null,
+    responsible = null,
     ip = null,
     now = Date.now(),
     backdateDays = 90
@@ -250,6 +253,12 @@ async function insertManualPunch(db, options) {
   }
   if (typeof note !== 'string' || note.trim().length < 3) {
     return { ok: false, error: 'missing_reason', message: 'Indica el motivo de la corrección' };
+  }
+  if (alternative && (typeof evidence !== 'string' || evidence.trim().length < 3)) {
+    return { ok: false, error: 'missing_evidence', message: 'Indica la evidencia del registro alternativo' };
+  }
+  if (alternative && (typeof responsible !== 'string' || responsible.trim().length < 3)) {
+    return { ok: false, error: 'missing_responsible', message: 'Indica el responsable de la captura' };
   }
   if (at > now + 2 * 60000) {
     return { ok: false, error: 'future', message: 'No se pueden registrar marcas en el futuro' };
@@ -277,19 +286,35 @@ async function insertManualPunch(db, options) {
       };
     }
 
+    const normalizedEvidence = alternative ? evidence.trim().slice(0, 300) : null;
+    const normalizedResponsible = alternative ? responsible.trim().slice(0, 150) : null;
     const insert = await tx.prepare(
-      "INSERT INTO punches (company_id, employee_id, kind, at, source, status, note, created_at, created_by, ip) VALUES (?,?,?,?,'admin','active',?,?,?,?) RETURNING id"
-    ).run(companyId, employeeId, kind, at, note.trim().slice(0, 300), now, adminId, ip);
+      "INSERT INTO punches (company_id, employee_id, kind, at, source, status, note, alternative, alternative_evidence, alternative_responsible, created_at, created_by, ip) VALUES (?,?,?,?,'admin','active',?,?,?,?,?,?,?) RETURNING id"
+    ).run(
+      companyId, employeeId, kind, at, note.trim().slice(0, 300),
+      alternative ? 1 : 0, normalizedEvidence, normalizedResponsible,
+      now, adminId, ip
+    );
     const punch = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ?').get(companyId, insert.lastInsertRowid);
 
     await writeAudit(tx, {
       companyId,
       actorType: 'admin',
       actorId: adminId,
-      action: 'punch.created_manual',
+      action: alternative ? 'punch.alternative_created' : 'punch.created_manual',
       entity: 'punch',
       entityId: punch.id,
-      details: { employeeId, employeeCode: employee.code, kind, at, note: note.trim(), createdAt: now },
+      details: {
+        employeeId,
+        employeeCode: employee.code,
+        kind,
+        at,
+        note: note.trim(),
+        createdAt: now,
+        alternative: !!alternative,
+        evidence: normalizedEvidence,
+        responsible: normalizedResponsible
+      },
       ip
     });
     return { ok: true, punch };
@@ -347,6 +372,80 @@ async function voidPunch(db, options) {
   });
 }
 
+async function regularizeAlternativePunch(db, options) {
+  const { companyId, punchId, note, adminId, ip = null, now = Date.now() } = options;
+  if (!companyId) throw new Error('regularizeAlternativePunch requiere companyId');
+  if (typeof note !== 'string' || note.trim().length < 3) {
+    return { ok: false, error: 'missing_note', message: 'Indica la nota de regularización' };
+  }
+
+  return db.tx(async (tx) => {
+    const base = await tx.prepare('SELECT employee_id FROM punches WHERE company_id = ? AND id = ?').get(companyId, punchId);
+    if (!base) return { ok: false, error: 'not_found', message: 'Marca no encontrada' };
+    await tx.prepare('SELECT id FROM employees WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, base.employee_id);
+    const punch = await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ? FOR UPDATE').get(companyId, punchId);
+    if (!punch) return { ok: false, error: 'not_found', message: 'Marca no encontrada' };
+    if (!punch.alternative) {
+      return { ok: false, error: 'not_alternative', message: 'La marca no es un registro alternativo' };
+    }
+    if (punch.status !== 'active') {
+      return { ok: false, error: 'inactive', message: 'La marca está anulada y no se puede regularizar' };
+    }
+
+    const existing = await tx.prepare(
+      'SELECT * FROM punch_regularizations WHERE company_id = ? AND punch_id = ?'
+    ).get(companyId, punchId);
+    if (existing) {
+      return {
+        ok: true,
+        already: true,
+        punch,
+        regularization: {
+          id: existing.id,
+          note: existing.note,
+          adminId: existing.admin_id,
+          regularizedAt: existing.regularized_at
+        }
+      };
+    }
+
+    const normalizedNote = note.trim().slice(0, 300);
+    const inserted = await tx.prepare(
+      'INSERT INTO punch_regularizations (company_id, punch_id, note, admin_id, regularized_at) VALUES (?,?,?,?,?) RETURNING id'
+    ).run(companyId, punchId, normalizedNote, adminId, now);
+    await writeAudit(tx, {
+      companyId,
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'punch.alternative_regularized',
+      entity: 'punch',
+      entityId: punch.id,
+      details: {
+        employeeId: punch.employee_id,
+        kind: punch.kind,
+        at: punch.at,
+        note: normalizedNote,
+        evidence: punch.alternative_evidence || null,
+        responsible: punch.alternative_responsible || null,
+        originalPunchId: punch.id
+      },
+      ip,
+      at: now
+    });
+    return {
+      ok: true,
+      already: false,
+      punch,
+      regularization: {
+        id: inserted.lastInsertRowid,
+        note: normalizedNote,
+        adminId,
+        regularizedAt: now
+      }
+    };
+  });
+}
+
 async function buildWeekReport(db, options) {
   const { companyId, employeeId, weekStart, tz, now = Date.now() } = options;
   if (!companyId) throw new Error('buildWeekReport requiere companyId');
@@ -355,6 +454,13 @@ async function buildWeekReport(db, options) {
 
   const weekEnd = time.addDateKey(weekStart, 6);
   const allActive = await activePunches(db, companyId, employeeId);
+  let regularizedIds = new Set();
+  if (allActive.some((punch) => punch.alternative)) {
+    const rows = await db.prepare(
+      'SELECT punch_id FROM punch_regularizations WHERE company_id = ?'
+    ).all(companyId);
+    regularizedIds = new Set(rows.map((row) => row.punch_id));
+  }
   const allPairs = pairPunches(allActive);
 
   const inWeek = (pair) => {
@@ -376,6 +482,10 @@ async function buildWeekReport(db, options) {
       open: pair.open,
       sourceIn: pair.in.source,
       sourceOut: pair.out ? pair.out.source : null,
+      inAlternative: !!pair.in.alternative,
+      inAlternativeRegularized: !!pair.in.alternative && regularizedIds.has(pair.in.id),
+      outAlternative: pair.out ? !!pair.out.alternative : false,
+      outAlternativeRegularized: pair.out && pair.out.alternative ? regularizedIds.has(pair.out.id) : false,
       inLocationKind: pair.in.location_kind || 'unknown',
       inLocationLabel: pair.in.location_label || null,
       outLocationKind: pair.out ? (pair.out.location_kind || 'unknown') : null,
@@ -389,7 +499,9 @@ async function buildWeekReport(db, options) {
         inId: openAll.in.id,
         at: openAll.in.at,
         dateKey: time.dateKey(openAll.in.at, tz),
-        sinceMs: Math.max(0, now - openAll.in.at)
+        sinceMs: Math.max(0, now - openAll.in.at),
+        alternative: !!openAll.in.alternative,
+        alternativeRegularized: !!openAll.in.alternative && regularizedIds.has(openAll.in.id)
       }
     : null;
 
@@ -489,10 +601,14 @@ async function buildAdminWeek(db, options) {
   const range = time.weekRangeUtc(weekStart, tz);
   const rawPunches = await db.prepare(`
     SELECT p.*, e.code AS employee_code, e.name AS employee_name, e.role AS employee_role,
-           s.name AS site_name, s.address AS site_address
+           s.name AS site_name, s.address AS site_address,
+           r.id AS regularization_id, r.note AS regularization_note, r.regularized_at,
+           ra.username AS regularized_by
     FROM punches p
     JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
     LEFT JOIN sites s ON s.id = p.location_site_id AND s.company_id = p.company_id
+    LEFT JOIN punch_regularizations r ON r.company_id = p.company_id AND r.punch_id = p.id
+    LEFT JOIN admins ra ON ra.company_id = r.company_id AND ra.id = r.admin_id
     WHERE p.company_id = ? AND p.at >= ? AND p.at < ?
     ORDER BY p.at DESC, p.id DESC
   `).all(companyId, range.startMs, range.endMs);
@@ -510,6 +626,14 @@ async function buildAdminWeek(db, options) {
     source: p.source,
     status: p.status,
     note: p.note || null,
+    alternative: !!p.alternative,
+    alternativeEvidence: p.alternative_evidence || null,
+    alternativeResponsible: p.alternative_responsible || null,
+    regularized: !!p.regularization_id,
+    regularizedAt: p.regularized_at || null,
+    regularizedBy: p.regularized_by || null,
+    regularizationNote: p.regularization_note || null,
+    alternativeStatus: !p.alternative ? 'not_applicable' : (p.regularization_id ? 'regularized' : 'pending'),
     voidReason: p.void_reason || null,
     createdAt: p.created_at,
     voidedAt: p.voided_at || null,
@@ -656,6 +780,7 @@ module.exports = {
   registerPunch,
   insertManualPunch,
   voidPunch,
+  regularizeAlternativePunch,
   buildWeekReport,
   buildEmployeeOverview,
   buildAdminWeek,

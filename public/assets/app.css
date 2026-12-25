@@ -602,6 +602,8 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .integrity-report-actions { display: flex; justify-content: flex-end; }
 #integrity-result, #report-integrity-result { overflow-wrap: anywhere; }
 .notice.is-error { border-left-color: var(--accent-strong); color: var(--accent-strong); }
+.alternative-fields { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-2); }
+#regularize-details { margin: 10px 0 12px; white-space: pre-wrap; }
 #channel-config-notice { margin-bottom: 16px; }
 
 /* Employee punch view */

@@ -20,6 +20,7 @@ const RLS_TABLES = [
   'employees',
   'integrity_heads',
   'platform_audit',
+  'punch_regularizations',
   'punches',
   'sessions',
   'settings',
@@ -206,6 +207,9 @@ CREATE TABLE IF NOT EXISTS punches (
   source TEXT NOT NULL CHECK (source IN ('kiosk', 'web', 'whatsapp', 'telegram', 'admin')),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'voided')),
   note TEXT,
+  alternative INTEGER NOT NULL DEFAULT 0,
+  alternative_evidence TEXT,
+  alternative_responsible TEXT,
   location_kind TEXT NOT NULL DEFAULT 'unknown',
   location_label TEXT,
   location_site_id BIGINT,
@@ -227,6 +231,21 @@ CREATE TABLE IF NOT EXISTS punches (
 );
 CREATE INDEX IF NOT EXISTS idx_punches_employee_at ON punches(company_id, employee_id, at);
 CREATE INDEX IF NOT EXISTS idx_punches_at ON punches(company_id, at);
+ALTER TABLE punches ADD COLUMN IF NOT EXISTS alternative INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE punches ADD COLUMN IF NOT EXISTS alternative_evidence TEXT;
+ALTER TABLE punches ADD COLUMN IF NOT EXISTS alternative_responsible TEXT;
+
+CREATE TABLE IF NOT EXISTS punch_regularizations (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  punch_id BIGINT NOT NULL REFERENCES punches(id) ON DELETE RESTRICT,
+  note TEXT NOT NULL,
+  admin_id BIGINT NOT NULL,
+  regularized_at BIGINT NOT NULL,
+  UNIQUE (company_id, punch_id),
+  FOREIGN KEY (company_id, admin_id) REFERENCES admins(company_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_punch_regularizations_company ON punch_regularizations(company_id, regularized_at);
 
 CREATE TABLE IF NOT EXISTS acceptances (
   id BIGSERIAL PRIMARY KEY,
@@ -421,6 +440,21 @@ BEGIN
   RAISE EXCEPTION 'La bitacora es de solo anexo: no se permite %', TG_OP;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION tl_punch_regularizations_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'Las regularizaciones son de solo anexo: no se permite %', TG_OP;
+END;
+$$;
+DROP TRIGGER IF EXISTS punch_regularizations_guard ON punch_regularizations;
+CREATE TRIGGER punch_regularizations_guard
+  BEFORE UPDATE OR DELETE ON punch_regularizations
+  FOR EACH ROW EXECUTE FUNCTION tl_punch_regularizations_guard();
+DROP TRIGGER IF EXISTS punch_regularizations_no_truncate ON punch_regularizations;
+CREATE TRIGGER punch_regularizations_no_truncate
+  BEFORE TRUNCATE ON punch_regularizations
+  FOR EACH STATEMENT EXECUTE FUNCTION tl_punch_regularizations_guard();
 
 ${RLS_SQL}
 `;

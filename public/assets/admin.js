@@ -23,6 +23,7 @@
     broadcastBusy: false,
     weekSeq: 0,
     voidPunchId: null,
+    regularizePunchId: null,
     revokeLinksEmployee: null
   };
 
@@ -37,6 +38,8 @@
     'employee.channels_revoked': 'Vínculos de mensajería revocados',
     'punch.created': 'Marca registrada',
     'punch.created_manual': 'Marca manual agregada',
+    'punch.alternative_created': 'Registro alternativo capturado',
+    'punch.alternative_regularized': 'Registro alternativo regularizado',
     'punch.voided': 'Marca anulada',
     'report.accepted': 'Reporte semanal aceptado',
     'export.csv': 'Exportación CSV',
@@ -355,12 +358,18 @@
           }
         }
         var accTitle = row.acceptance ? ' title="Aceptado el ' + RC.time.dateTimeLabel(row.acceptance.acceptedAt, state.tz) + '"' : '';
+        var inTimeHtml = pair.inTime + (pair.inAlternative
+          ? '<span class="cell-sub">Alternativo ' + (pair.inAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+          : '');
+        var outTimeHtml = pair.open ? 'En curso' : pair.outTime + (pair.outAlternative
+          ? '<span class="cell-sub">Alternativo ' + (pair.outAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+          : '');
         return '<tr>' +
           '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
           '<td class="tbl-employee">' + escapeHtml(row.report.employee.name) +
             '<span class="cell-sub">' + escapeHtml(row.report.employee.code) + '</span></td>' +
-          '<td class="tbl-time">' + pair.inTime + '</td>' +
-          '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + (pair.open ? 'En curso' : pair.outTime) + '</td>' +
+          '<td class="tbl-time">' + inTimeHtml + '</td>' +
+          '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
           '<td class="num tbl-hours">' + (pair.open ? '—' : RC.time.formatHours(pair.totalMs)) + '</td>' +
           '<td><span class="loc ' + locClass + '">' + escapeHtml(locText) + '</span></td>' +
           '<td><span class="status ' + row.accState.cls + '"' + accTitle + '>' + row.accState.label + '</span></td>' +
@@ -398,11 +407,31 @@
       var estado = punch.status === 'voided'
         ? '<span class="status pending">Anulada</span>' + (punch.voidReason ? '<span class="cell-sub">' + escapeHtml(punch.voidReason) + '</span>' : '')
         : '<span class="status ok">Activa</span>';
-      var action = punch.status === 'active'
-        ? '<button class="row-action" type="button" data-void="' + punch.id + '">Anular</button>'
-        : '<span class="muted">—</span>';
-      var origen = escapeHtml(sourceLabel(punch.source));
+      var isAlternative = !!punch.alternative;
+      var regularized = !!punch.regularized;
+      var regularization = '<span class="muted">—</span>';
+      if (isAlternative) {
+        regularization = regularized
+          ? '<span class="status ok">Regularizado</span>' +
+            '<span class="cell-sub">' + escapeHtml(punch.regularizedAt ? RC.time.dateTimeLabel(punch.regularizedAt, state.tz) : '') +
+            (punch.regularizedBy ? ' · ' + escapeHtml(punch.regularizedBy) : '') + '</span>' +
+            (punch.regularizationNote ? '<span class="cell-sub">' + escapeHtml(punch.regularizationNote) + '</span>' : '')
+          : '<span class="status pending">Pendiente</span>';
+      }
+      var actionButtons = [];
+      if (punch.status === 'active') {
+        if (isAlternative && !regularized) {
+          actionButtons.push('<button class="row-action" type="button" data-regularize="' + punch.id + '">Regularizar</button>');
+        }
+        actionButtons.push('<button class="row-action" type="button" data-void="' + punch.id + '">Anular</button>');
+      }
+      var action = actionButtons.length ? actionButtons.join(' ') : '<span class="muted">—</span>';
+      var origen = isAlternative ? 'Registro alternativo' : escapeHtml(sourceLabel(punch.source));
       if (punch.note) origen += '<span class="cell-sub">' + escapeHtml(punch.note) + '</span>';
+      if (isAlternative) {
+        if (punch.alternativeEvidence) origen += '<span class="cell-sub">Evidencia: ' + escapeHtml(punch.alternativeEvidence) + '</span>';
+        if (punch.alternativeResponsible) origen += '<span class="cell-sub">Responsable: ' + escapeHtml(punch.alternativeResponsible) + '</span>';
+      }
       return '<tr' + (punch.status === 'voided' ? ' class="is-voided"' : '') + '>' +
         '<td class="tbl-date">' + RC.time.keyLabel(punch.dateKey) + '</td>' +
         '<td class="tbl-time">' + punch.time + '</td>' +
@@ -412,6 +441,7 @@
         '<td>' + origen + '</td>' +
         '<td>' + loc + '</td>' +
         '<td>' + estado + '</td>' +
+        '<td>' + regularization + '</td>' +
         '<td>' + action + '</td>' +
         '</tr>';
     }).join('');
@@ -424,6 +454,7 @@
         '<th scope="col">Origen</th>' +
         '<th scope="col">Ubicación</th>' +
         '<th scope="col">Estado</th>' +
+        '<th scope="col">Regularización</th>' +
         '<th scope="col">Acción</th>' +
       '</tr></thead><tbody>' + punchBody + '</tbody></table>';
   }
@@ -1127,28 +1158,50 @@
     $('manual-date').value = todayKey();
     $('manual-time').value = RC.time.clockText(nowMs(), state.tz);
     $('manual-reason').value = '';
+    $('manual-alternative').checked = false;
+    $('manual-responsible').value = '';
+    $('manual-evidence').value = '';
+    toggleManualAlternativeFields();
     setError('manual-error', '');
     openDialog('punch-dialog');
+  }
+
+  function toggleManualAlternativeFields() {
+    $('manual-alternative-fields').hidden = !$('manual-alternative').checked;
   }
 
   async function saveManualPunch(event) {
     event.preventDefault();
     var reason = $('manual-reason').value.trim();
     if (reason.length < 3) return setError('manual-error', 'Indica el motivo de la corrección');
+    var alternative = $('manual-alternative').checked;
+    var responsible = $('manual-responsible').value.trim();
+    var evidence = $('manual-evidence').value.trim();
+    if (alternative && responsible.length < 3) {
+      return setError('manual-error', 'Indica el responsable de la captura');
+    }
+    if (alternative && evidence.length < 3) {
+      return setError('manual-error', 'Indica la evidencia del registro alternativo');
+    }
     var payload = {
       employeeId: Number($('manual-employee').value),
       kind: $('manual-kind').value,
       date: $('manual-date').value,
       time: $('manual-time').value,
-      reason: reason
+      reason: reason,
+      alternative: alternative
     };
+    if (alternative) {
+      payload.evidence = evidence;
+      payload.responsible = responsible;
+    }
     var saveButton = $('manual-save');
     saveButton.disabled = true;
     setError('manual-error', '');
     try {
       await RC.api.post('/api/admin/punches', payload);
       closeDialog('punch-dialog');
-      RC.toast('Registro agregado');
+      RC.toast(alternative ? 'Registro alternativo agregado' : 'Registro agregado');
       await loadWeek(state.weekStart);
     } catch (error) {
       if (handleAuth(error)) return;
@@ -1188,6 +1241,42 @@
     }
   }
 
+  function openRegularizeDialog(punch) {
+    state.regularizePunchId = punch.id;
+    $('regularize-summary').textContent =
+      punch.employeeName + ' · ' + (punch.kind === 'in' ? 'Entrada' : 'Salida') + ' · ' +
+      RC.time.keyLabel(punch.dateKey) + ' ' + punch.time;
+    var details = [];
+    if (punch.alternativeResponsible) details.push('Responsable de la captura: ' + punch.alternativeResponsible);
+    if (punch.alternativeEvidence) details.push('Evidencia: ' + punch.alternativeEvidence);
+    if (punch.note) details.push('Motivo: ' + punch.note);
+    $('regularize-details').textContent = details.join('\n');
+    $('regularize-note').value = '';
+    setError('regularize-error', '');
+    openDialog('regularize-dialog');
+  }
+
+  async function saveRegularize(event) {
+    event.preventDefault();
+    var note = $('regularize-note').value.trim();
+    if (note.length < 3) return setError('regularize-error', 'Indica la nota de regularización');
+    var saveButton = $('regularize-save');
+    saveButton.disabled = true;
+    setError('regularize-error', '');
+    try {
+      await RC.api.post('/api/admin/punches/' + encodeURIComponent(state.regularizePunchId) + '/regularize', { note: note });
+      closeDialog('regularize-dialog');
+      state.regularizePunchId = null;
+      RC.toast('Registro alternativo regularizado');
+      await loadWeek(state.weekStart);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('regularize-error', error.message || 'No se pudo regularizar el registro');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
   /* ---------- audit ---------- */
 
   async function loadAudit() {
@@ -1215,6 +1304,20 @@
           d.kind === 'out' ? 'Salida' : 'Entrada',
           RC.time.dateTimeLabel(d.at, state.tz),
           'Motivo: ' + (d.note || '')
+        ].filter(Boolean).join(' · ');
+      case 'punch.alternative_created':
+        return [
+          d.kind === 'out' ? 'Salida' : 'Entrada',
+          RC.time.dateTimeLabel(d.at, state.tz),
+          d.responsible ? 'Responsable: ' + d.responsible : '',
+          'Motivo: ' + (d.note || ''),
+          d.evidence ? 'Evidencia: ' + d.evidence : ''
+        ].filter(Boolean).join(' · ');
+      case 'punch.alternative_regularized':
+        return [
+          d.kind === 'out' ? 'Salida' : 'Entrada',
+          RC.time.dateTimeLabel(d.at, state.tz),
+          'Nota: ' + (d.note || '')
         ].filter(Boolean).join(' · ');
       case 'punch.voided':
         return [
@@ -1482,6 +1585,12 @@
     });
 
     $('records-table').addEventListener('click', function (event) {
+      var regularizeButton = event.target.closest('[data-regularize]');
+      if (regularizeButton && state.weekData) {
+        var toRegularize = state.weekData.punches.find(function (p) { return String(p.id) === String(regularizeButton.dataset.regularize); });
+        if (toRegularize) openRegularizeDialog(toRegularize);
+        return;
+      }
       var button = event.target.closest('[data-void]');
       if (!button || !state.weekData) return;
       var punch = state.weekData.punches.find(function (p) { return String(p.id) === String(button.dataset.void); });
@@ -1490,7 +1599,12 @@
 
     $('add-punch-btn').addEventListener('click', openPunchDialog);
     $('punch-form').addEventListener('submit', saveManualPunch);
+    $('manual-alternative').addEventListener('change', toggleManualAlternativeFields);
     $('void-form').addEventListener('submit', saveVoid);
+    $('regularize-form').addEventListener('submit', saveRegularize);
+    $('regularize-dialog').addEventListener('close', function () {
+      state.regularizePunchId = null;
+    });
 
     $('add-employee-btn').addEventListener('click', function () { openEmployeeDialog(null); });
     $('employee-form').addEventListener('submit', saveEmployee);

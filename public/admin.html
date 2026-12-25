@@ -466,6 +466,21 @@
           <span class="field-label">Motivo</span>
           <textarea class="textarea" id="manual-reason" maxlength="300" placeholder="Ej. Olvidó marcar salida el 11 de diciembre" required></textarea>
         </label>
+        <label class="checkbox-line" for="manual-alternative">
+          <input type="checkbox" id="manual-alternative">
+          <span>Registro alternativo por contingencia</span>
+        </label>
+        <div class="alternative-fields" id="manual-alternative-fields" hidden>
+          <p class="field-hint">Úsalo solo si no fue posible registrar la marca por la app, el kiosco o la mensajería. El registro original se conserva y se puede regularizar después.</p>
+          <label class="field" for="manual-responsible">
+            <span class="field-label">Responsable de la captura</span>
+            <input class="input" id="manual-responsible" maxlength="150" placeholder="Nombre de quien captura" autocomplete="off">
+          </label>
+          <label class="field" for="manual-evidence">
+            <span class="field-label">Evidencia</span>
+            <textarea class="textarea" id="manual-evidence" maxlength="300" placeholder="Ej. Reporte de falla, correo, folio o constancia"></textarea>
+          </label>
+        </div>
         <p class="form-error" id="manual-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
@@ -492,6 +507,28 @@
       <div class="modal-foot">
         <button class="btn" type="button" data-close>Cancelar</button>
         <button class="btn btn-danger" id="void-save" type="submit">Anular marca</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="regularize-dialog" aria-labelledby="regularize-dialog-title">
+    <form id="regularize-form" novalidate>
+      <div class="modal-head">
+        <h2 id="regularize-dialog-title">Regularizar registro alternativo</h2>
+        <p>El registro original se conserva; la regularización queda como un evento posterior en la bitácora.</p>
+      </div>
+      <div class="modal-body">
+        <p class="notice" id="regularize-summary"></p>
+        <p class="field-hint" id="regularize-details"></p>
+        <label class="field" for="regularize-note">
+          <span class="field-label">Nota de regularización</span>
+          <textarea class="textarea" id="regularize-note" maxlength="300" placeholder="Ej. El sistema volvió a operar; se verificó con el reporte de asistencia." required></textarea>
+        </label>
+        <p class="form-error" id="regularize-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="regularize-save" type="submit">Regularizar registro</button>
       </div>
     </form>
   </dialog>
