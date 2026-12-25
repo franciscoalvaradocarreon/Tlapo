@@ -651,6 +651,7 @@
   }
 
   function renderEmployeeBrand(company) {
+    RC.applyCompanyBrand(company);
     var wrap = $('employee-company-brand');
     var image = $('employee-company-logo');
     var monogram = $('employee-company-monogram');

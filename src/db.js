@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS companies (
   name TEXT NOT NULL,
   short_name TEXT,
   logo_data TEXT,
+  brand_color TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   timezone TEXT NOT NULL DEFAULT 'America/Mexico_City',
   country TEXT NOT NULL DEFAULT 'MX',
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS companies (
 );
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS short_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS brand_color TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_address TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS rfc TEXT;

@@ -74,7 +74,7 @@ Las portadas de acceso usan una tarjeta de checado con reloj vivo en la empresa 
 
 En el panel de plataforma:
 
-- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El alta y la edición incluyen razón social, RFC, domicilio, representante legal o responsable, y los datos de contacto de privacidad y ARCO. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración, la PWA del empleado, la página de acceso, la recuperación de contraseña y el kiosco; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
+- **Empresas**: alta, edición de nombre, nombre corto, logo, color de marca, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El alta y la edición incluyen razón social, RFC, domicilio, representante legal o responsable, y los datos de contacto de privacidad y ARCO. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración, la PWA del empleado, la página de acceso, la recuperación de contraseña y el kiosco; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo. El color de marca es opcional y se aplica a los acentos y enlaces de la interfaz de esa empresa, con contraste calculado para tema claro y oscuro; si queda vacío se usa el color de Tlapo.
 - **Accesos**: cada alta crea el primer administrador de la empresa con su correo electrónico. Si no capturas contraseña, se genera y se muestra una vez. Desde **Empresas → Administradores** la plataforma puede agregar más administradores, registrar o cambiar su correo, restablecer su contraseña y desactivarlos o reactivarlos.
 - **Superadministradores**: lista de cuentas con acceso a la plataforma. Permite crear cuentas, editar el usuario, restablecer la contraseña (mostrada una sola vez si se genera), desactivar y reactivar. La baja es lógica, conserva el historial y cierra las sesiones activas; la cuenta propia no se puede desactivar. Todas las cuentas comparten el mismo acceso de superadministración.
 - **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
@@ -217,7 +217,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, color de marca por empresa, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 
@@ -330,6 +330,7 @@ scripts/set-telegram-webhook.js
 tests/                    pruebas automatizadas
 docs/integridad.md        procedimiento de verificación para auditoría
 docs/datos-legales.md      campos legales y su uso en reportes
+docs/dominios-personalizados.md  evaluación de dominios propios y TLS
 docs/                     cumplimiento y lineamientos internos
 ```
 
@@ -340,10 +341,10 @@ docs/                     cumplimiento y lineamientos internos
 - No hay borrado físico de superadministradores; se desactivan para conservar la bitácora y se pueden reactivar. Una cuenta desactivada conserva su usuario.
 - Un mismo chat o teléfono solo puede tener una empresa activa a la vez en un canal compartido; para cambiar de empresa se genera un vínculo nuevo desde la app correspondiente.
 - La empresa no captura credenciales de canal; lo hace la plataforma. Los administradores de empresa se crean, desactivan, reactivan y restablecen desde **Empresas → Administradores** de la plataforma; la cuenta no puede desactivar al último administrador activo. Las cuentas de superadministración se crean, editan, desactivan y reactivan desde la vista Superadministradores de la plataforma.
-- El logo y el nombre corto de cada empresa se configuran desde Plataforma; la cuenta de administración de la empresa no los edita.
+- El logo, el nombre corto y el color de marca de cada empresa se configuran desde Plataforma; la cuenta de administración de la empresa no los edita.
 - El aviso de privacidad usa los datos legales capturados por empresa; no hay editor de texto libre ni contrato de encargado.
 - No hay Row-Level Security en PostgreSQL; el aislamiento es por `company_id`, sesiones y pruebas de aplicación.
-- Solo hay subdominios por empresa; no hay dominios personalizados.
+- Solo hay subdominios por empresa; no hay dominios personalizados habilitados. La evaluación técnica y comercial está en `docs/dominios-personalizados.md`.
 - No hay monitoreo, métricas ni alertas integradas, ni cola de trabajos. Los pollers de Telegram viven en el proceso de la app.
 - El modo `polling` de Telegram no requiere URL pública, pero el servidor necesita salida a internet. Los webhooks de WhatsApp y Telegram necesitan HTTPS público.
 

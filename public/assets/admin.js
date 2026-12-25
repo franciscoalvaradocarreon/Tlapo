@@ -1691,6 +1691,7 @@
   }
 
   function renderAdminBrand(company) {
+    RC.applyCompanyBrand(company);
     var wrap = $('admin-company-brand');
     var image = $('admin-company-logo');
     var monogram = $('admin-company-monogram');

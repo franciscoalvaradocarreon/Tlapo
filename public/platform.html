@@ -11,6 +11,7 @@
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="/assets/app.css">
   <link rel="stylesheet" href="/assets/platform.css">
+  <script src="/assets/brand-color.js" defer></script>
   <script src="/assets/common.js" defer></script>
   <script src="/assets/platform.js" defer></script>
 </head>
@@ -451,6 +452,15 @@
             </div>
             <span class="field-hint">PNG, JPG o WebP, máximo 512 KB.</span>
           </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="edit-company-brand-color">Color de marca</label>
+          <div class="brand-color-field">
+            <input type="color" id="edit-company-brand-color-picker" value="#a2381f" aria-label="Elegir color de marca">
+            <input class="input" id="edit-company-brand-color" maxlength="7" autocomplete="off" placeholder="#a2381f">
+            <button class="btn btn-sm" id="edit-company-brand-color-clear" type="button">Usar color de Tlapo</button>
+          </div>
+          <span class="field-hint">Se usa en acentos y enlaces de la interfaz de la empresa. Déjalo vacío para usar el color de Tlapo.</span>
         </div>
         <div class="form-grid form-grid-2">
           <label class="field" for="edit-company-timezone">

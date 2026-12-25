@@ -5,6 +5,10 @@
   var themeBoot = window.__TLAPO_THEME__ || {};
   var themeKey = themeBoot.storageKey || 'tlapo-theme';
   var themeColors = themeBoot.colors || { light: '#f2eee5', dark: '#17140f' };
+  var BRAND_STYLE_PROPERTIES = [
+    '--accent', '--accent-strong', '--accent-soft', '--accent-line', '--selection', '--ticket-margin'
+  ];
+  var currentBrandColor = null;
   var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   var THEME_ICONS =
     '<svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a6.8 6.8 0 1 0 11.2 11.2Z"></path></svg>' +
@@ -181,7 +185,28 @@
     return text.charAt(0).toUpperCase();
   }
 
+  function applyCompanyBrand(companyOrColor) {
+    var raw = companyOrColor && typeof companyOrColor === 'object'
+      ? companyOrColor.brandColor
+      : companyOrColor;
+    var palette = raw && window.TlapoBrandColor ? window.TlapoBrandColor.palette(raw, currentTheme()) : null;
+    currentBrandColor = palette && window.TlapoBrandColor.normalize(raw) ? window.TlapoBrandColor.normalize(raw) : null;
+    var root = document.documentElement;
+    for (var i = 0; i < BRAND_STYLE_PROPERTIES.length; i += 1) {
+      root.style.removeProperty(BRAND_STYLE_PROPERTIES[i]);
+    }
+    if (!palette || !currentBrandColor) {
+      root.removeAttribute('data-company-brand-color');
+      return;
+    }
+    for (var key in palette) {
+      if (Object.prototype.hasOwnProperty.call(palette, key)) root.style.setProperty(key, palette[key]);
+    }
+    root.setAttribute('data-company-brand-color', currentBrandColor);
+  }
+
   function renderCompanyBrand(container, company) {
+    applyCompanyBrand(company);
     if (!container) return;
     var image = container.querySelector('[data-company-logo]');
     var monogram = container.querySelector('[data-company-monogram]');
@@ -325,6 +350,7 @@
   function applyTheme(theme, persist) {
     theme = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', theme);
+    if (currentBrandColor) applyCompanyBrand(currentBrandColor);
     if (persist) {
       try { window.localStorage.setItem(themeKey, theme); } catch (error) { /* almacenamiento no disponible */ }
     }
@@ -452,6 +478,7 @@
     },
     escapeHtml: escapeHtml,
     renderCompanyBrand: renderCompanyBrand,
+    applyCompanyBrand: applyCompanyBrand,
     toast: toast,
     logout: logout,
     registerServiceWorker: registerServiceWorker,

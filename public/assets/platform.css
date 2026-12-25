@@ -454,6 +454,40 @@
   gap: 8px;
 }
 
+.brand-color-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.brand-color-field input[type="color"] {
+  width: 46px;
+  height: 40px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.brand-color-field input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.brand-color-field input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
+
+.brand-color-field .input {
+  flex: 1 1 110px;
+  min-width: 110px;
+  max-width: 160px;
+  font-family: var(--font-mono);
+  text-transform: lowercase;
+}
+
 .platform-url {
   color: var(--ink);
   font-family: var(--font-mono);

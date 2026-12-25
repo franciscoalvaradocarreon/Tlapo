@@ -63,6 +63,7 @@ En la fila de la empresa pulsa **Editar**. Desde ahí puedes cambiar:
 
 - El nombre y el nombre corto que se muestra en el kiosco.
 - El logo (PNG, JPG o WebP de hasta 512 KB) o quitarlo.
+- El color de marca opcional (hexadecimal `#RRGGBB`) o restablecer el color de Tlapo.
 - La zona horaria y el país.
 - Los datos legales de la empresa (razón social, RFC, representante legal y domicilio) y los datos de contacto del aviso de privacidad.
 - El estado de la empresa.

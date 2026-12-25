@@ -187,6 +187,7 @@
     var logo = $('kiosk-company-logo');
     try {
       var data = await RC.api.get('/api/kiosk/branding');
+      RC.applyCompanyBrand(data);
       var name = String(data.shortName || data.name || '').trim();
       company.textContent = name;
       company.hidden = !name;

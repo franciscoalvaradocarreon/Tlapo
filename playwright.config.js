@@ -18,7 +18,7 @@ module.exports = defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: {
-      args: ['--host-resolver-rules=MAP *.tlapo.test 127.0.0.1']
+      args: ['--host-resolver-rules=MAP *.tlapo.test 127.0.0.1, MAP tlapo.test 127.0.0.1']
     }
   },
   projects: [

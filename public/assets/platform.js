@@ -1000,6 +1000,8 @@
     $('edit-company-id').value = company.id;
     $('edit-company-name').value = company.name;
     $('edit-company-short-name').value = company.shortName || '';
+    $('edit-company-brand-color').value = company.brandColor || '';
+    $('edit-company-brand-color-picker').value = company.brandColor || '#a2381f';
     $('edit-company-timezone').value = company.timezone || state.defaultTimezone;
     $('edit-company-country').value = company.country || state.defaultCountry;
     $('edit-company-legal-name').value = company.legalName || '';
@@ -1031,6 +1033,7 @@
     clearError(errorEl);
     var id = Number($('edit-company-id').value);
     var name = text('edit-company-name');
+    var brandColor = text('edit-company-brand-color').toLowerCase();
     var timezone = text('edit-company-timezone');
     var country = text('edit-company-country').toUpperCase();
     var legalName = text('edit-company-legal-name');
@@ -1042,6 +1045,10 @@
     var arcoContact = text('edit-company-arco-contact');
     if (!id || !name || !timezone || !country) {
       setError(errorEl, 'Completa nombre, zona horaria y país.');
+      return;
+    }
+    if (brandColor && !/^#[0-9a-f]{6}$/.test(brandColor)) {
+      setError(errorEl, 'El color de marca debe tener el formato #RRGGBB.');
       return;
     }
     if (state.editCompanyLogoReading) {
@@ -1058,6 +1065,7 @@
       var body = {
         name: name,
         shortName: text('edit-company-short-name'),
+        brandColor: brandColor || null,
         timezone: timezone,
         country: country,
         legalName: legalName,
@@ -2019,6 +2027,17 @@
     });
     $('edit-company-logo-file').addEventListener('change', onEditCompanyLogoFile);
     $('edit-company-logo-remove').addEventListener('click', removeEditCompanyLogo);
+    $('edit-company-brand-color').addEventListener('input', function () {
+      var value = $('edit-company-brand-color').value.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(value)) $('edit-company-brand-color-picker').value = value.toLowerCase();
+    });
+    $('edit-company-brand-color-picker').addEventListener('input', function () {
+      $('edit-company-brand-color').value = $('edit-company-brand-color-picker').value;
+    });
+    $('edit-company-brand-color-clear').addEventListener('click', function () {
+      $('edit-company-brand-color').value = '';
+      $('edit-company-brand-color-picker').value = '#a2381f';
+    });
     $('wa-form').addEventListener('submit', submitWhatsapp);
     $('tg-form').addEventListener('submit', submitTelegram);
     $('shared-wa-form').addEventListener('submit', submitSharedWhatsapp);

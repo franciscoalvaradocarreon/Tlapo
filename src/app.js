@@ -561,6 +561,16 @@ async function createApplication(options = {}) {
       return values;
     }
 
+    function parseBrandColor(value) {
+      if (value === null || value === undefined || value === '') return null;
+      if (typeof value !== 'string') throw new HttpError(400, 'invalid_color', 'El color de marca debe ser un valor hexadecimal');
+      const normalized = value.trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(normalized)) {
+        throw new HttpError(400, 'invalid_color', 'El color de marca debe tener el formato #RRGGBB');
+      }
+      return normalized;
+    }
+
     function renderPrivacyNotice(html, company) {
       const replacements = [
         ['[Razón social]', company.legal_name],
@@ -767,6 +777,7 @@ async function createApplication(options = {}) {
         name: row.name,
         shortName: row.short_name || '',
         hasLogo: !!row.logo_data,
+        brandColor: row.brand_color || '',
         legalName: row.legal_name || '',
         rfc: row.rfc || '',
         legalRepresentative: row.legal_representative || '',
@@ -1294,7 +1305,8 @@ async function createApplication(options = {}) {
         body: {
           name: company.name,
           shortName: company.short_name || company.name,
-          logoUrl: companyLogoPath(company)
+          logoUrl: companyLogoPath(company),
+          brandColor: company.brand_color || null
         }
       };
     }
@@ -3377,13 +3389,14 @@ async function createApplication(options = {}) {
         throw new HttpError(409, 'duplicate_slug', 'Ya existe una empresa con ese identificador');
       }
       const privacy = privacyForCreate(body);
+      const brandColor = body.brandColor === undefined ? null : parseBrandColor(body.brandColor);
       const nowMs = currentMs();
       let created;
       try {
         created = await db.tx(async (tx) => {
           const inserted = await tx.prepare(
-            'INSERT INTO companies (slug, name, active, timezone, country, legal_name, rfc, legal_representative, legal_address, privacy_contact_name, privacy_email, arco_contact, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?) RETURNING id'
-          ).run(slug, name, timezone, countryRaw, privacy.legal_name, privacy.rfc, privacy.legal_representative, privacy.legal_address, privacy.privacy_contact_name, privacy.privacy_email, privacy.arco_contact, nowMs, nowMs);
+            'INSERT INTO companies (slug, name, active, timezone, country, brand_color, legal_name, rfc, legal_representative, legal_address, privacy_contact_name, privacy_email, arco_contact, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id'
+          ).run(slug, name, timezone, countryRaw, brandColor, privacy.legal_name, privacy.rfc, privacy.legal_representative, privacy.legal_address, privacy.privacy_contact_name, privacy.privacy_email, privacy.arco_contact, nowMs, nowMs);
           const companyId = inserted.lastInsertRowid;
           await channels.ensureCompanyChannels(tx, companyId);
           await tx.prepare("INSERT INTO settings (company_id, key, value) VALUES (?, 'require_location', '0')").run(companyId);
@@ -3404,7 +3417,7 @@ async function createApplication(options = {}) {
         actorLabel: platformCtx.admin.username,
         action: 'company.created',
         companyId: created.companyId,
-        details: { slug, name, timezone, country: countryRaw, adminUsername, adminEmail },
+        details: { slug, name, timezone, country: countryRaw, brandColor, adminUsername, adminEmail },
         ip: clientIp(req),
         at: nowMs
       });
@@ -3477,6 +3490,12 @@ async function createApplication(options = {}) {
         updates.push('logo_data = ?');
         values.push(logo);
         changes.logo = logo ? 'updated' : 'removed';
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'brandColor')) {
+        const brandColor = parseBrandColor(body.brandColor);
+        updates.push('brand_color = ?');
+        values.push(brandColor);
+        changes.brandColor = brandColor;
       }
       for (const field of PRIVACY_FIELDS) {
         const value = readPrivacyField(body, field);
@@ -3671,7 +3690,8 @@ async function createApplication(options = {}) {
           slug: ctx.company.slug,
           name: ctx.company.name,
           shortName: ctx.company.short_name || ctx.company.name,
-          logoUrl: companyLogoPath(ctx.company)
+          logoUrl: companyLogoPath(ctx.company),
+          brandColor: ctx.company.brand_color || null
         };
         return {
           status: 200,
