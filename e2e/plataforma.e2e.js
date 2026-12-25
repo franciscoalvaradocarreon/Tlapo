@@ -32,6 +32,8 @@ test('plataforma: inicia sesión y crea una empresa', async ({ page }) => {
   await page.locator('#company-admin-email').fill('admin@e2e.mx');
   await page.locator('#company-admin-password').fill('E2eEmpresa-2026!');
   await page.locator('#company-legal-name').fill('Empresa E2E, S.A. de C.V.');
+  await page.locator('#company-rfc').fill('EDU010101AB1');
+  await page.locator('#company-legal-representative').fill('Representante Legal E2E');
   await page.locator('#company-legal-address').fill('Av. Reforma 1, Ciudad de México');
   await page.locator('#company-privacy-contact-name').fill('Área de Privacidad');
   await page.locator('#company-privacy-email').fill('privacidad@e2e.mx');

@@ -74,7 +74,7 @@ Las portadas de acceso usan una tarjeta de checado con reloj vivo en la empresa 
 
 En el panel de plataforma:
 
-- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración, la PWA del empleado, la página de acceso, la recuperación de contraseña y el kiosco; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
+- **Empresas**: alta, edición de nombre, nombre corto, logo, zona horaria, país, activación o suspensión. Cada empresa muestra su URL, estado, empleados activos, marcas y estado de sus canales. El alta y la edición incluyen razón social, RFC, domicilio, representante legal o responsable, y los datos de contacto de privacidad y ARCO. El logo se acepta en PNG, JPG o WebP de hasta 512 KB y se muestra en Administración, la PWA del empleado, la página de acceso, la recuperación de contraseña y el kiosco; el nombre corto se muestra en el kiosco. Si faltan, se usan las iniciales o el nombre completo.
 - **Accesos**: cada alta crea el primer administrador de la empresa con su correo electrónico. Si no capturas contraseña, se genera y se muestra una vez. Desde **Empresas → Administradores** la plataforma puede agregar más administradores, registrar o cambiar su correo, restablecer su contraseña y desactivarlos o reactivarlos.
 - **Superadministradores**: lista de cuentas con acceso a la plataforma. Permite crear cuentas, editar el usuario, restablecer la contraseña (mostrada una sola vez si se genera), desactivar y reactivar. La baja es lógica, conserva el historial y cierra las sesiones activas; la cuenta propia no se puede desactivar. Todas las cuentas comparten el mismo acceso de superadministración.
 - **Canales de Tlapo**: credenciales compartidas de WhatsApp y Telegram, número público y usuario del bot. Cada empresa decide después si usa este canal o uno propio.
@@ -87,8 +87,8 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 ### Administración de la empresa
 
 - **Asistencia**: semana, empleado, jornadas, marcas, exportación CSV.
-- **Empleados**: código, PIN, teléfono, rol y estado. Un empleado inactivo no inicia sesión ni marca.
-- **Ubicaciones**: geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
+- **Empleados**: nombre legal, clave o número de trabajador, puesto o área, PIN, teléfono y estado. Un empleado inactivo no inicia sesión ni marca.
+- **Ubicaciones**: nombre y domicilio del centro de trabajo, geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
 - **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.
 - **Comunicados**: envía un mensaje de texto por Telegram a todos los empleados activos que tengan su chat vinculado. Puede incluir una imagen opcional JPG, PNG o WebP de hasta 5 MB; con imagen, el texto se envía como pie de foto (máximo 1024 caracteres). Admite emojis escritos o pegados y ofrece botones de emojis frecuentes que los insertan en el cursor. Requiere el canal de Telegram configurado, activo y fuera de modo de prueba; no llega a empleados sin vincular ni inactivos. El envío queda en la bitácora.
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
@@ -217,7 +217,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 
@@ -234,6 +234,10 @@ npm run test:load
 ```
 
 Usa `TEST_DATABASE_URL`, crea un esquema temporal y lo elimina al finalizar. Siembra varias empresas con empleados y canales de Telegram en modo polling, sustituye solo las llamadas a `api.telegram.org` por un servidor falso local, ejecuta checadas concurrentes y carga HTTP de administración y PWA. Reporta RPS, latencias, errores, checadas y pollers concurrentes. En GitHub corre en `.github/workflows/carga.yml`. Detalles y resultado de referencia en `load/README.md`.
+
+## Datos legales
+
+El registro laboral incluye la identidad de la empresa (razón social, RFC, domicilio y representante legal), de cada centro de trabajo (nombre y domicilio) y de la persona trabajadora (nombre legal, clave o número y puesto o área); ver `docs/datos-legales.md`. Los campos se capturan por empresa, están aislados por `company_id` y las exportaciones CSV y respuestas JSON de reportes ya los incluyen. No se solicitan CURP, RFC personal ni NSS de los trabajadores.
 
 ## Integridad
 
@@ -325,6 +329,7 @@ scripts/set-platform-password.js / set-admin-password.js
 scripts/set-telegram-webhook.js
 tests/                    pruebas automatizadas
 docs/integridad.md        procedimiento de verificación para auditoría
+docs/datos-legales.md      campos legales y su uso en reportes
 docs/                     cumplimiento y lineamientos internos
 ```
 

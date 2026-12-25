@@ -678,6 +678,8 @@
     var adminPassword = text('company-admin-password');
     var adminEmail = text('company-admin-email');
     var legalName = text('company-legal-name');
+    var rfc = text('company-rfc').toUpperCase();
+    var legalRepresentative = text('company-legal-representative');
     var legalAddress = text('company-legal-address');
     var privacyContactName = text('company-privacy-contact-name');
     var privacyEmail = text('company-privacy-email');
@@ -694,8 +696,8 @@
       setError(errorEl, 'La contraseña del administrador debe tener al menos 10 caracteres.');
       return;
     }
-    if (!legalName || !legalAddress || !privacyContactName || !privacyEmail) {
-      setError(errorEl, 'Completa razón social, domicilio, responsable o área de privacidad y correo de contacto.');
+    if (!legalName || !rfc || !legalRepresentative || !legalAddress || !privacyContactName || !privacyEmail) {
+      setError(errorEl, 'Completa razón social, RFC, representante legal, domicilio, responsable o área de privacidad y correo de contacto.');
       return;
     }
     if (!PRIVACY_EMAIL_RE.test(privacyEmail)) {
@@ -710,6 +712,8 @@
       adminUsername: adminUsername,
       adminEmail: adminEmail,
       legalName: legalName,
+      rfc: rfc,
+      legalRepresentative: legalRepresentative,
       legalAddress: legalAddress,
       privacyContactName: privacyContactName,
       privacyEmail: privacyEmail,
@@ -999,6 +1003,8 @@
     $('edit-company-timezone').value = company.timezone || state.defaultTimezone;
     $('edit-company-country').value = company.country || state.defaultCountry;
     $('edit-company-legal-name').value = company.legalName || '';
+    $('edit-company-rfc').value = company.rfc || '';
+    $('edit-company-legal-representative').value = company.legalRepresentative || '';
     $('edit-company-legal-address').value = company.legalAddress || '';
     $('edit-company-privacy-contact-name').value = company.privacyContactName || '';
     $('edit-company-privacy-email').value = company.privacyEmail || '';
@@ -1028,6 +1034,8 @@
     var timezone = text('edit-company-timezone');
     var country = text('edit-company-country').toUpperCase();
     var legalName = text('edit-company-legal-name');
+    var rfc = text('edit-company-rfc').toUpperCase();
+    var legalRepresentative = text('edit-company-legal-representative');
     var legalAddress = text('edit-company-legal-address');
     var privacyContactName = text('edit-company-privacy-contact-name');
     var privacyEmail = text('edit-company-privacy-email');
@@ -1053,6 +1061,8 @@
         timezone: timezone,
         country: country,
         legalName: legalName,
+        rfc: rfc,
+        legalRepresentative: legalRepresentative,
         legalAddress: legalAddress,
         privacyContactName: privacyContactName,
         privacyEmail: privacyEmail,

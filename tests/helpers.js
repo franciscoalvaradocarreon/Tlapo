@@ -265,6 +265,8 @@ function companyPayload(overrides) {
     adminEmail: 'admin@demo.mx',
     adminPassword: COMPANY_ADMIN_PASSWORD,
     legalName: 'Empresa Demo, S.A. de C.V.',
+    rfc: 'EDU010101AB1',
+    legalRepresentative: 'Representante Legal Demo',
     legalAddress: 'Av. Reforma 1, Ciudad de México',
     privacyContactName: 'Área de Privacidad',
     privacyEmail: 'privacidad@demo.mx',
@@ -343,6 +345,7 @@ async function createEmployee(admin, overrides) {
 async function createSite(admin, overrides) {
   const payload = Object.assign({
     name: 'Matriz',
+    address: 'Av. Reforma 1, Ciudad de México',
     lat: 19.4326,
     lon: -99.1332,
     radiusM: 200,

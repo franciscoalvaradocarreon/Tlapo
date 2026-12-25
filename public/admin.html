@@ -506,7 +506,7 @@
         <input type="hidden" id="emp-id">
         <div class="form-grid form-grid-2">
           <label class="field" for="emp-code">
-            <span class="field-label">Código</span>
+            <span class="field-label">Código o número de trabajador</span>
             <input class="input" id="emp-code" inputmode="numeric" maxlength="8" placeholder="Ej. 101" autocomplete="off" required>
           </label>
           <label class="field" for="emp-pin">
@@ -515,13 +515,13 @@
           </label>
         </div>
         <label class="field" for="emp-name">
-          <span class="field-label">Nombre</span>
+          <span class="field-label">Nombre legal</span>
           <input class="input" id="emp-name" maxlength="80" autocomplete="off" required>
         </label>
         <div class="form-grid form-grid-2">
           <label class="field" for="emp-role">
-            <span class="field-label">Puesto</span>
-            <input class="input" id="emp-role" maxlength="80" placeholder="Opcional" autocomplete="off">
+            <span class="field-label">Puesto o área</span>
+            <input class="input" id="emp-role" maxlength="80" placeholder="Ej. Producción" autocomplete="off" required>
           </label>
           <label class="field" for="emp-phone">
             <span class="field-label">Teléfono (opcional)</span>
@@ -584,6 +584,10 @@
         <label class="field" for="site-name">
           <span class="field-label">Nombre</span>
           <input class="input" id="site-name" maxlength="80" placeholder="Ej. Matriz" autocomplete="off" required>
+        </label>
+        <label class="field" for="site-address">
+          <span class="field-label">Domicilio del centro de trabajo</span>
+          <input class="input" id="site-address" maxlength="300" autocomplete="street-address" placeholder="Calle, número, colonia, ciudad" required>
         </label>
         <div class="field" id="site-map-wrap">
           <span class="field-label">Elegir en el mapa</span>

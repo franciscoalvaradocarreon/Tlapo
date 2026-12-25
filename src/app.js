@@ -518,6 +518,8 @@ async function createApplication(options = {}) {
 
     const PRIVACY_FIELDS = [
       { key: 'legalName', column: 'legal_name', label: 'La razón social', max: 200 },
+      { key: 'rfc', column: 'rfc', label: 'El RFC', max: 13, rfc: true },
+      { key: 'legalRepresentative', column: 'legal_representative', label: 'El representante legal o responsable de la empresa', max: 150 },
       { key: 'legalAddress', column: 'legal_address', label: 'El domicilio', max: 300 },
       { key: 'privacyContactName', column: 'privacy_contact_name', label: 'El responsable o área de privacidad', max: 150 },
       { key: 'privacyEmail', column: 'privacy_email', label: 'El correo de contacto de privacidad', max: 254, email: true },
@@ -535,10 +537,16 @@ async function createApplication(options = {}) {
       const raw = body[field.key];
       if (raw === null || raw === undefined) return null;
       if (typeof raw !== 'string') throw new HttpError(400, 'invalid', field.label + ' debe ser texto');
-      const value = raw.replace(/\s+/g, ' ').trim();
+      let value = raw.replace(/\s+/g, ' ').trim();
       if (value.length > field.max) throw new HttpError(400, 'invalid', field.label + ' excede el máximo de ' + field.max + ' caracteres');
       if (field.email && value && !PRIVACY_EMAIL_RE.test(value)) {
         throw new HttpError(400, 'invalid', field.label + ' no es un correo electrónico válido');
+      }
+      if (field.rfc && value) {
+        value = value.toUpperCase();
+        if (!/^[A-Z&Ñ]{3,4}\d{6}[A-Z0-9]{3}$/.test(value)) {
+          throw new HttpError(400, 'invalid', field.label + ' no tiene un formato válido');
+        }
       }
       return value || null;
     }
@@ -609,6 +617,7 @@ async function createApplication(options = {}) {
       return {
         id: row.id,
         name: row.name,
+        address: row.address || '',
         lat: row.lat,
         lon: row.lon,
         radiusM: row.radius_m,
@@ -751,6 +760,8 @@ async function createApplication(options = {}) {
         shortName: row.short_name || '',
         hasLogo: !!row.logo_data,
         legalName: row.legal_name || '',
+        rfc: row.rfc || '',
+        legalRepresentative: row.legal_representative || '',
         legalAddress: row.legal_address || '',
         privacyContactName: row.privacy_contact_name || '',
         privacyEmail: row.privacy_email || '',
@@ -768,6 +779,16 @@ async function createApplication(options = {}) {
           punches: row.punch_count
         },
         channels: statuses
+      };
+    }
+
+    function legalCompanyView(row) {
+      return {
+        name: row.name || '',
+        legalName: row.legal_name || '',
+        rfc: row.rfc || '',
+        legalAddress: row.legal_address || '',
+        legalRepresentative: row.legal_representative || ''
       };
     }
 
@@ -1186,7 +1207,7 @@ async function createApplication(options = {}) {
         tz: company.timezone,
         now: nowMs
       });
-      return { status: 200, body: report };
+      return { status: 200, body: Object.assign({}, report, { company: legalCompanyView(company) }) };
     }
 
     async function employeeAcceptReport(req, body) {
@@ -1361,7 +1382,8 @@ async function createApplication(options = {}) {
       return {
         status: 200,
         body: Object.assign({}, data, {
-          currentWeekStart: time.weekStartKey(nowMs, company.timezone)
+          currentWeekStart: time.weekStartKey(nowMs, company.timezone),
+          company: legalCompanyView(company)
         })
       };
     }
@@ -1426,6 +1448,7 @@ async function createApplication(options = {}) {
       const company = req.company;
       const adminCtx = await requireAdmin(req);
       const name = textField(body.name, 'El nombre', { max: 80 });
+      const address = textField(body.address, 'El domicilio del centro de trabajo', { max: 300 });
       const lat = Number(body.lat);
       const lon = Number(body.lon);
       const radiusM = Number(body.radiusM);
@@ -1438,8 +1461,8 @@ async function createApplication(options = {}) {
       const active = body.active === false ? 0 : 1;
       const nowMs = currentMs();
       const insert = await db.prepare(
-        'INSERT INTO sites (company_id, name, lat, lon, radius_m, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id'
-      ).run(company.id, name, lat, lon, radiusM, active, nowMs, nowMs);
+        'INSERT INTO sites (company_id, name, address, lat, lon, radius_m, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, name, address, lat, lon, radiusM, active, nowMs, nowMs);
       const id = insert.lastInsertRowid;
       await domain.writeAudit(db, {
         companyId: company.id,
@@ -1449,7 +1472,7 @@ async function createApplication(options = {}) {
         action: 'site.created',
         entity: 'site',
         entityId: id,
-        details: { name, lat, lon, radiusM, active: !!active },
+        details: { name, address, lat, lon, radiusM, active: !!active },
         ip: clientIp(req),
         at: nowMs
       });
@@ -1470,10 +1493,17 @@ async function createApplication(options = {}) {
       const updates = [];
       const paramsList = [];
       const changes = {};
+      const previousValues = {};
 
       if (Object.prototype.hasOwnProperty.call(body, 'name')) {
         const name = textField(body.name, 'El nombre', { max: 80 });
+        previousValues.name = row.name;
         updates.push('name = ?'); paramsList.push(name); changes.name = name;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'address')) {
+        const address = textField(body.address, 'El domicilio del centro de trabajo', { max: 300 });
+        previousValues.address = row.address || '';
+        updates.push('address = ?'); paramsList.push(address); changes.address = address;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'lat') || Object.prototype.hasOwnProperty.call(body, 'lon')) {
         const lat = Number(body.lat !== undefined ? body.lat : row.lat);
@@ -1481,6 +1511,8 @@ async function createApplication(options = {}) {
         if (!geo.isValidCoordinate(lat, lon)) {
           throw new HttpError(400, 'invalid_location', 'La latitud o la longitud no son válidas');
         }
+        previousValues.lat = row.lat;
+        previousValues.lon = row.lon;
         updates.push('lat = ?', 'lon = ?'); paramsList.push(lat, lon); changes.lat = lat; changes.lon = lon;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'radiusM')) {
@@ -1488,10 +1520,12 @@ async function createApplication(options = {}) {
         if (!Number.isFinite(radiusM) || radiusM < 1 || radiusM > 50000) {
           throw new HttpError(400, 'invalid', 'El radio debe estar entre 1 y 50,000 metros');
         }
+        previousValues.radiusM = row.radius_m;
         updates.push('radius_m = ?'); paramsList.push(radiusM); changes.radiusM = radiusM;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'active')) {
         if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        previousValues.active = !!row.active;
         updates.push('active = ?'); paramsList.push(body.active ? 1 : 0); changes.active = body.active;
       }
       if (!updates.length) return { status: 200, body: { site: siteView(row) } };
@@ -1507,7 +1541,7 @@ async function createApplication(options = {}) {
         action: 'site.updated',
         entity: 'site',
         entityId: id,
-        details: changes,
+        details: Object.assign({}, changes, { previousValues }),
         ip: clientIp(req),
         at: currentMs()
       });
@@ -1544,8 +1578,8 @@ async function createApplication(options = {}) {
       const adminCtx = await requireAdmin(req);
       const code = validators.normalizeCode(body.code);
       if (!code) throw new HttpError(400, 'invalid', 'El código debe tener de 1 a 8 dígitos');
-      const name = textField(body.name, 'El nombre', { max: 80 });
-      const role = textField(body.role, 'El puesto', { required: false, max: 80 });
+      const name = textField(body.name, 'El nombre legal', { max: 80 });
+      const role = textField(body.role, 'El puesto o área', { max: 80 });
       const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
       if (!validators.isValidPin(pin)) throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
       const phone = optionalPhone(body.phone, null, company.country);
@@ -1592,12 +1626,12 @@ async function createApplication(options = {}) {
       let phoneChanged = false;
 
       if (Object.prototype.hasOwnProperty.call(body, 'name')) {
-        const name = textField(body.name, 'El nombre', { max: 80 });
+        const name = textField(body.name, 'El nombre legal', { max: 80 });
         previousValues.name = row.name;
         updates.push('name = ?'); paramsList.push(name); auditChanges.name = name;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'role')) {
-        const role = textField(body.role, 'El puesto', { required: false, max: 80 });
+        const role = textField(body.role, 'El puesto o área', { max: 80 });
         previousValues.role = row.role || '';
         updates.push('role = ?'); paramsList.push(role); auditChanges.role = role;
       }
@@ -2150,7 +2184,14 @@ async function createApplication(options = {}) {
 
       const externalByEmployee = new Map();
       const unknownByEmployee = new Map();
+      const sitesByEmployee = new Map();
       for (const p of data.punches) {
+        if (p.status === 'active' && p.siteName) {
+          const label = p.siteName + (p.siteAddress ? ' — ' + p.siteAddress : '');
+          const labels = sitesByEmployee.get(p.employeeId) || new Set();
+          labels.add(label);
+          sitesByEmployee.set(p.employeeId, labels);
+        }
         if (p.status !== 'active') continue;
         if (p.locationKind === 'external') {
           externalByEmployee.set(p.employeeId, (externalByEmployee.get(p.employeeId) || 0) + 1);
@@ -2161,7 +2202,7 @@ async function createApplication(options = {}) {
       }
 
       if (type === 'summary') {
-        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte'].join(';'));
+        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo'].join(';'));
         const reports = data.employees.filter((r) => r.pairs.length > 0 && (!employeeFilter || r.employee.id === employeeFilter));
         for (const report of reports) {
           const acc = report.acceptance;
@@ -2177,12 +2218,18 @@ async function createApplication(options = {}) {
             report.open ? time.isoLocal(report.open.at, company.timezone) : '',
             !acc ? 'Pendiente' : acc.matches ? 'Aceptado' : 'No vigente',
             acc ? time.isoLocal(acc.acceptedAt, company.timezone) : '',
-            report.hash
+            report.hash,
+            company.legal_name || '',
+            company.rfc || '',
+            company.legal_address || '',
+            company.legal_representative || '',
+            report.employee.role || '',
+            Array.from(sitesByEmployee.get(report.employee.id) || []).sort().join(' | ')
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_resumen_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
       } else {
-        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID'].join(';'));
+        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro'].join(';'));
         const punches = data.punches.filter((p) => !employeeFilter || p.employeeId === employeeFilter);
         for (const p of punches) {
           lines.push([
@@ -2199,7 +2246,14 @@ async function createApplication(options = {}) {
             p.accuracyM === null || p.accuracyM === undefined ? '' : p.accuracyM,
             time.isoLocal(p.createdAt, company.timezone),
             p.note || p.voidReason || '',
-            String(p.id)
+            String(p.id),
+            company.legal_name || '',
+            company.rfc || '',
+            company.legal_address || '',
+            company.legal_representative || '',
+            p.employeeRole || '',
+            p.siteName || '',
+            p.siteAddress || ''
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_marcas_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
@@ -3252,8 +3306,8 @@ async function createApplication(options = {}) {
       try {
         created = await db.tx(async (tx) => {
           const inserted = await tx.prepare(
-            'INSERT INTO companies (slug, name, active, timezone, country, legal_name, legal_address, privacy_contact_name, privacy_email, arco_contact, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?,?,?) RETURNING id'
-          ).run(slug, name, timezone, countryRaw, privacy.legal_name, privacy.legal_address, privacy.privacy_contact_name, privacy.privacy_email, privacy.arco_contact, nowMs, nowMs);
+            'INSERT INTO companies (slug, name, active, timezone, country, legal_name, rfc, legal_representative, legal_address, privacy_contact_name, privacy_email, arco_contact, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?) RETURNING id'
+          ).run(slug, name, timezone, countryRaw, privacy.legal_name, privacy.rfc, privacy.legal_representative, privacy.legal_address, privacy.privacy_contact_name, privacy.privacy_email, privacy.arco_contact, nowMs, nowMs);
           const companyId = inserted.lastInsertRowid;
           await channels.ensureCompanyChannels(tx, companyId);
           await tx.prepare("INSERT INTO settings (company_id, key, value) VALUES (?, 'require_location', '0')").run(companyId);

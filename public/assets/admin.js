@@ -524,7 +524,8 @@
     var active = $('emp-active').checked;
 
     if (!editing && !/^\d{1,8}$/.test(code)) return setError('emp-error', 'El código debe tener de 1 a 8 dígitos');
-    if (!name) return setError('emp-error', 'El nombre es obligatorio');
+    if (!name) return setError('emp-error', 'El nombre legal es obligatorio');
+    if (!role) return setError('emp-error', 'El puesto o área es obligatorio');
     if (!editing && !/^\d{4,8}$/.test(pin)) return setError('emp-error', 'El PIN debe tener de 4 a 8 dígitos');
     if (editing && pin && !/^\d{4,8}$/.test(pin)) return setError('emp-error', 'El PIN debe tener de 4 a 8 dígitos');
 
@@ -696,7 +697,8 @@
     }
     var rows = sites.map(function (site) {
       return '<tr>' +
-        '<td class="tbl-employee">' + escapeHtml(site.name) + '</td>' +
+        '<td class="tbl-employee">' + escapeHtml(site.name) +
+          (site.address ? '<span class="cell-sub">' + escapeHtml(site.address) + '</span>' : '') + '</td>' +
         '<td class="tbl-time">' + Number(site.lat).toFixed(5) + ', ' + Number(site.lon).toFixed(5) +
           '<span class="cell-sub"><a class="map-link" href="' + mapLink(site.lat, site.lon) + '" target="_blank" rel="noopener">Ver mapa</a></span></td>' +
         '<td class="tbl-time">' + Math.round(Number(site.radiusM)) + ' m</td>' +
@@ -719,6 +721,7 @@
     $('site-dialog-title').textContent = editing ? 'Editar ubicación' : 'Nueva ubicación';
     $('site-id').value = editing ? site.id : '';
     $('site-name').value = editing ? site.name : '';
+    $('site-address').value = editing ? (site.address || '') : '';
     $('site-lat').value = editing ? String(site.lat) : '';
     $('site-lon').value = editing ? String(site.lon) : '';
     $('site-radius').value = editing ? String(site.radiusM) : '150';
@@ -734,18 +737,20 @@
     var id = $('site-id').value;
     var editing = !!id;
     var name = $('site-name').value.trim();
+    var address = $('site-address').value.trim();
     var lat = Number($('site-lat').value);
     var lon = Number($('site-lon').value);
     var radiusM = Number($('site-radius').value);
     var active = $('site-active').checked;
     if (!name) return setError('site-error', 'El nombre es obligatorio');
+    if (!address) return setError('site-error', 'El domicilio del centro de trabajo es obligatorio');
     if (!isFinite(lat) || lat < -90 || lat > 90 || !isFinite(lon) || lon < -180 || lon > 180) {
       return setError('site-error', 'La latitud o la longitud no son válidas');
     }
     if (!isFinite(radiusM) || radiusM < 1 || radiusM > 50000) {
       return setError('site-error', 'El radio debe estar entre 1 y 50,000 metros');
     }
-    var payload = { name: name, lat: lat, lon: lon, radiusM: radiusM, active: active };
+    var payload = { name: name, address: address, lat: lat, lon: lon, radiusM: radiusM, active: active };
     var saveButton = $('site-save');
     saveButton.disabled = true;
     setError('site-error', '');

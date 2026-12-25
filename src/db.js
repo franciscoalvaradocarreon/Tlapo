@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS companies (
   country TEXT NOT NULL DEFAULT 'MX',
   legal_name TEXT,
   legal_address TEXT,
+  rfc TEXT,
+  legal_representative TEXT,
   privacy_contact_name TEXT,
   privacy_email TEXT,
   arco_contact TEXT,
@@ -110,6 +112,8 @@ ALTER TABLE companies ADD COLUMN IF NOT EXISTS short_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_address TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS rfc TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_representative TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_contact_name TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_email TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS arco_contact TEXT;
@@ -175,6 +179,7 @@ CREATE TABLE IF NOT EXISTS sites (
   id BIGSERIAL PRIMARY KEY,
   company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
+  address TEXT,
   lat DOUBLE PRECISION NOT NULL,
   lon DOUBLE PRECISION NOT NULL,
   radius_m DOUBLE PRECISION NOT NULL,
@@ -182,6 +187,7 @@ CREATE TABLE IF NOT EXISTS sites (
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS address TEXT;
 CREATE INDEX IF NOT EXISTS idx_sites_company ON sites(company_id);
 
 CREATE TABLE IF NOT EXISTS settings (

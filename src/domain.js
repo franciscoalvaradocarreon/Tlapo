@@ -488,8 +488,11 @@ async function buildAdminWeek(db, options) {
 
   const range = time.weekRangeUtc(weekStart, tz);
   const rawPunches = await db.prepare(`
-    SELECT p.*, e.code AS employee_code, e.name AS employee_name
-    FROM punches p JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
+    SELECT p.*, e.code AS employee_code, e.name AS employee_name, e.role AS employee_role,
+           s.name AS site_name, s.address AS site_address
+    FROM punches p
+    JOIN employees e ON e.id = p.employee_id AND e.company_id = p.company_id
+    LEFT JOIN sites s ON s.id = p.location_site_id AND s.company_id = p.company_id
     WHERE p.company_id = ? AND p.at >= ? AND p.at < ?
     ORDER BY p.at DESC, p.id DESC
   `).all(companyId, range.startMs, range.endMs);
@@ -499,6 +502,7 @@ async function buildAdminWeek(db, options) {
     employeeId: p.employee_id,
     employeeCode: p.employee_code,
     employeeName: p.employee_name,
+    employeeRole: p.employee_role || '',
     kind: p.kind,
     at: p.at,
     dateKey: time.dateKey(p.at, tz),
@@ -513,6 +517,8 @@ async function buildAdminWeek(db, options) {
     locationKind: p.location_kind || 'unknown',
     locationLabel: p.location_label || null,
     locationSiteId: p.location_site_id || null,
+    siteName: p.site_name || null,
+    siteAddress: p.site_address || '',
     lat: p.lat === null || p.lat === undefined ? null : p.lat,
     lon: p.lon === null || p.lon === undefined ? null : p.lon,
     accuracyM: p.accuracy_m === null || p.accuracy_m === undefined ? null : p.accuracy_m

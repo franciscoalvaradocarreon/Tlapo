@@ -32,6 +32,8 @@ async function createCompanyViaUi(page, data) {
   const slug = data.slug;
   const name = data.name || 'Empresa E2E';
   const legalName = data.legalName || 'Empresa E2E, S.A. de C.V.';
+  const rfc = data.rfc || 'EDU010101AB1';
+  const legalRepresentative = data.legalRepresentative || 'Representante Legal E2E';
   const legalAddress = data.legalAddress || 'Av. Reforma 1, Ciudad de México';
   const privacyContactName = data.privacyContactName || 'Área de Privacidad';
   const privacyEmail = data.privacyEmail || 'privacidad@e2e.mx';
@@ -47,6 +49,8 @@ async function createCompanyViaUi(page, data) {
   await page.locator('#company-admin-email').fill(data.adminEmail || 'admin@' + slug + '.e2e.mx');
   await page.locator('#company-admin-password').fill(COMPANY_ADMIN_PASSWORD);
   await page.locator('#company-legal-name').fill(legalName);
+  await page.locator('#company-rfc').fill(rfc);
+  await page.locator('#company-legal-representative').fill(legalRepresentative);
   await page.locator('#company-legal-address').fill(legalAddress);
   await page.locator('#company-privacy-contact-name').fill(privacyContactName);
   await page.locator('#company-privacy-email').fill(privacyEmail);

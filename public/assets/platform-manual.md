@@ -52,7 +52,7 @@ Si pierdes el dispositivo de 2FA, la recuperación se hace por consola con `npm 
 3. Escribe el **Identificador**. Solo admite minúsculas, números y guiones, y no se puede cambiar después del alta. La dirección de la empresa será `identificador.dominio-base`; el panel te muestra cuál será.
 4. Confirma la **Zona horaria** y el **País**.
 5. Define el **Usuario administrador** inicial, su **Correo del administrador** y, si quieres, su **Contraseña**. Si dejas la contraseña vacía, Tlapo la genera y la muestra una sola vez.
-6. Completa los datos que aparecen en el aviso de privacidad de la empresa: razón social, domicilio fiscal o del centro de trabajo, responsable o área de privacidad, correo de contacto y, opcionalmente, el contacto para derechos ARCO.
+6. Completa los datos legales: razón social, RFC, representante legal o responsable y domicilio fiscal o de la empresa. Agrega también el responsable o área de privacidad, el correo de contacto y, opcionalmente, el contacto para derechos ARCO.
 7. Pulsa **Crear empresa**.
 
 Al terminar se muestra la dirección de la empresa, el usuario y la contraseña del administrador inicial. Si la contraseña se generó automáticamente, cópiala en ese momento: no se vuelve a mostrar.
@@ -64,7 +64,7 @@ En la fila de la empresa pulsa **Editar**. Desde ahí puedes cambiar:
 - El nombre y el nombre corto que se muestra en el kiosco.
 - El logo (PNG, JPG o WebP de hasta 512 KB) o quitarlo.
 - La zona horaria y el país.
-- Los datos legales y de contacto del aviso de privacidad.
+- Los datos legales de la empresa (razón social, RFC, representante legal y domicilio) y los datos de contacto del aviso de privacidad.
 - El estado de la empresa.
 
 El identificador y el subdominio no se editan desde este formulario.

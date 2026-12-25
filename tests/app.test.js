@@ -779,13 +779,13 @@ test('empresa: empleados, checadas, PIN, duplicados y sesiones aisladas entre em
     // Alta y duplicados.
     const employee = await createEmployee(adminA);
     response = await adminA.post('/api/admin/employees', {
-      code: '101', name: 'Repetida', pin: '1234'
+      code: '101', name: 'Repetida', role: 'Ventas', pin: '1234'
     });
     assert.equal(response.status, 409);
     assert.equal(response.data.code, 'duplicate_code');
 
     response = await adminA.post('/api/admin/employees', {
-      code: '102', name: 'Otra', phone: '5512345678', pin: '1234'
+      code: '102', name: 'Otra', role: 'Ventas', phone: '5512345678', pin: '1234'
     });
     assert.equal(response.status, 409);
     assert.equal(response.data.code, 'duplicate_phone');
@@ -930,7 +930,7 @@ test('geocercas: sitios, requireLocation, checadas por app y kiosco, y exportaci
     const employee = await createEmployee(admin);
 
     let response = await admin.post('/api/admin/sites', {
-      name: 'Matriz', lat: 19.4326, lon: -99.1332, radiusM: 150, active: true
+      name: 'Matriz', address: 'Av. Reforma 1, Ciudad de México', lat: 19.4326, lon: -99.1332, radiusM: 150, active: true
     });
     assert.equal(response.status, 201, JSON.stringify(response.data));
     const site = response.data.site;
@@ -939,12 +939,12 @@ test('geocercas: sitios, requireLocation, checadas por app y kiosco, y exportaci
     assert.equal(site.active, true);
 
     response = await admin.post('/api/admin/sites', {
-      name: 'Inválida', lat: 200, lon: 0, radiusM: 100
+      name: 'Inválida', address: 'Av. Reforma 1, Ciudad de México', lat: 200, lon: 0, radiusM: 100
     });
     assert.equal(response.status, 400);
     assert.equal(response.data.code, 'invalid_location');
     response = await admin.post('/api/admin/sites', {
-      name: 'Radio inválido', lat: 19.4, lon: -99.1, radiusM: 0
+      name: 'Radio inválido', address: 'Av. Reforma 1, Ciudad de México', lat: 19.4, lon: -99.1, radiusM: 0
     });
     assert.equal(response.status, 400);
     assert.equal(response.data.code, 'invalid');
