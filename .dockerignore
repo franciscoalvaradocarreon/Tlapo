@@ -7,6 +7,5 @@ node_modules
 data
 docs
 tests
-scripts
 README.md
 *.log
