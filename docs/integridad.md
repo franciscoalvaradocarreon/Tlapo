@@ -56,6 +56,12 @@ npm run verify:integrity -- --company enercover --employee 101 --week 2026-12-21
 
 El comando es de lectura: no modifica datos. Devuelve código de salida 1 si alguna cadena o algún reporte no coincide. `--week` acepta una semana ISO o la fecha del lunes; `--employee` es el código del empleado.
 
+En el servidor también se puede ejecutar dentro del contenedor:
+
+```bash
+docker exec -i tlapo-app npm run verify:integrity
+```
+
 ## Respaldo, restauración y actualización
 
 - `ensureSchema` crea las columnas y los triggers de integridad. En la primera actualización de una base con bitácora anterior, si **todas** las entradas existentes carecen de sello, las sella una sola vez en orden por empresa y crea los sellos actuales.

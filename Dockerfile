@@ -11,6 +11,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY --chown=tlapo:tlapo server.js ./
 COPY --chown=tlapo:tlapo src ./src
+COPY --chown=tlapo:tlapo scripts ./scripts
 COPY --chown=tlapo:tlapo public ./public
 
 USER tlapo
