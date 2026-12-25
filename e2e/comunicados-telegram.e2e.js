@@ -98,6 +98,24 @@ test('comunicados: envía por Telegram a todos los empleados activos vinculados'
 
     await page.locator('.nav-item[data-view="bitacora"]').click();
     await expect(page.locator('#audit-table')).toContainText('Comunicado enviado por Telegram');
+    await page.locator('#integrity-verify-btn').click();
+    await expect(page.locator('#integrity-result')).toBeVisible();
+    await expect(page.locator('#integrity-result')).toContainText('Bitácora íntegra.');
+    await expect(page.locator('#integrity-result')).toContainText('Sello actual:');
+
+    const weekData = await page.evaluate(async () => {
+      const response = await fetch('/api/admin/week');
+      return response.json();
+    });
+    const report = weekData.employees.find((item) => item.employee.code === '101');
+    expect(report).toBeTruthy();
+    await expect(page.locator('#report-integrity-employee option')).toHaveCount(3);
+    await page.locator('#report-integrity-employee').selectOption(String(report.employee.id));
+    await page.locator('#report-integrity-week').fill(weekData.weekStart);
+    await page.locator('#report-integrity-hash').fill(report.hash);
+    await page.locator('#report-integrity-submit').click();
+    await expect(page.locator('#report-integrity-result')).toBeVisible();
+    await expect(page.locator('#report-integrity-result')).toContainText('El hash coincide con el reporte actual');
   } finally {
     await ctx.close();
   }

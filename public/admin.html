@@ -377,6 +377,51 @@
               <button class="btn" id="refresh-audit-btn" type="button">Actualizar</button>
             </div>
           </header>
+          <section class="card" aria-labelledby="integrity-title">
+            <header class="card-head">
+              <div>
+                <h2 id="integrity-title">Integridad de la bitácora</h2>
+                <p class="card-sub">Verifica la cadena de eventos y su sello actual</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn" id="integrity-verify-btn" type="button">Verificar bitácora</button>
+              </div>
+            </header>
+            <p class="field-hint">La verificación recalcula el hash de cada evento y comprueba que coincida con el anterior. El sello final sirve como referencia externa para detectar cambios o borrados posteriores.</p>
+            <p class="notice" id="integrity-result" hidden></p>
+            <p class="form-error" id="integrity-error" role="alert" hidden></p>
+          </section>
+
+          <section class="card" aria-labelledby="report-integrity-title">
+            <header class="card-head">
+              <div>
+                <h2 id="report-integrity-title">Verificar un reporte semanal</h2>
+                <p class="card-sub">Comprueba un hash del resumen exportado contra los datos actuales</p>
+              </div>
+            </header>
+            <form class="integrity-report-form" id="report-integrity-form" novalidate>
+              <div class="form-grid form-grid-2">
+                <label class="field" for="report-integrity-employee">
+                  <span class="field-label">Empleado</span>
+                  <select class="select" id="report-integrity-employee" required></select>
+                </label>
+                <label class="field" for="report-integrity-week">
+                  <span class="field-label">Lunes de la semana</span>
+                  <input class="input" id="report-integrity-week" type="date" required>
+                </label>
+              </div>
+              <label class="field" for="report-integrity-hash">
+                <span class="field-label">Hash SHA-256</span>
+                <input class="input mono" id="report-integrity-hash" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Pega el hash de 64 caracteres del resumen CSV" required>
+              </label>
+              <p class="form-error" id="report-integrity-error" role="alert" hidden></p>
+              <div class="integrity-report-actions">
+                <button class="btn" id="report-integrity-submit" type="submit">Verificar reporte</button>
+              </div>
+            </form>
+            <p class="notice" id="report-integrity-result" hidden></p>
+          </section>
+
           <section class="card" aria-labelledby="audit-title">
             <header class="card-head">
               <h2 id="audit-title">Últimos movimientos</h2>

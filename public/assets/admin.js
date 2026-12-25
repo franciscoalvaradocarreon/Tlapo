@@ -171,7 +171,10 @@
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
     else if (target === 'comunicados') loadTelegramAudience();
-    else if (target === 'bitacora') loadAudit();
+    else if (target === 'bitacora') {
+      loadAudit();
+      prepareIntegrityForm();
+    }
     else if (target === 'asistencia' && !state.weekData) loadWeek(state.weekStart || state.currentWeekStart);
   }
 
@@ -1310,6 +1313,106 @@
       '</tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
+  function renderIntegrityEmployees() {
+    var select = $('report-integrity-employee');
+    var current = select.value;
+    if (!state.employees.length) {
+      select.innerHTML = '<option value="">Sin empleados</option>';
+      return;
+    }
+    select.innerHTML = state.employees.map(function (emp) {
+      return '<option value="' + emp.id + '">' + escapeHtml(emp.code + ' · ' + emp.name) + (emp.active ? '' : ' · inactivo') + '</option>';
+    }).join('');
+    if (current && state.employees.some(function (emp) { return String(emp.id) === current; })) select.value = current;
+  }
+
+  async function prepareIntegrityForm() {
+    var weekInput = $('report-integrity-week');
+    if (weekInput && !weekInput.value) weekInput.value = state.weekStart || state.currentWeekStart || todayKey();
+    try {
+      if (!state.employeesLoaded) await loadEmployees();
+      renderIntegrityEmployees();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron cargar los empleados', 'error');
+    }
+  }
+
+  function integrityProblemText(problem) {
+    var labels = {
+      sequence: 'secuencia incorrecta',
+      previous_hash: 'enlace anterior no coincide',
+      entry_hash: 'hash del evento no coincide',
+      missing_head: 'falta el sello actual',
+      head_mismatch: 'el sello actual no coincide',
+      head_without_entries: 'hay sello sin eventos'
+    };
+    return (labels[problem.code] || problem.code) + (problem.seq ? ' (evento ' + problem.seq + ')' : '');
+  }
+
+  async function verifyAuditIntegrity() {
+    var button = $('integrity-verify-btn');
+    var result = $('integrity-result');
+    button.disabled = true;
+    setError('integrity-error', '');
+    result.hidden = true;
+    try {
+      var data = await RC.api.get('/api/admin/integrity');
+      result.classList.toggle('is-error', !data.ok);
+      if (data.ok) {
+        result.textContent = 'Bitácora íntegra. ' + data.entries + (data.entries === 1 ? ' evento' : ' eventos') +
+          '. Sello actual: ' + (data.head && data.head.hash ? data.head.hash : '—');
+      } else {
+        var details = (data.problems || []).map(integrityProblemText).join(', ');
+        result.textContent = 'Se detectaron alteraciones en la bitácora: ' + data.totalProblems +
+          (data.totalProblems === 1 ? ' problema' : ' problemas') + '. ' + details;
+      }
+      result.hidden = false;
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('integrity-error', error.message || 'No se pudo verificar la integridad');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function verifyReportIntegrity(event) {
+    event.preventDefault();
+    var button = $('report-integrity-submit');
+    setError('report-integrity-error', '');
+    $('report-integrity-result').hidden = true;
+    var employeeId = $('report-integrity-employee').value;
+    var week = $('report-integrity-week').value;
+    var hash = $('report-integrity-hash').value.trim().toLowerCase();
+    if (!employeeId) return setError('report-integrity-error', 'Selecciona un empleado');
+    if (!week) return setError('report-integrity-error', 'Indica el lunes de la semana');
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+      return setError('report-integrity-error', 'El hash debe tener 64 caracteres hexadecimales');
+    }
+    button.disabled = true;
+    try {
+      var data = await RC.api.post('/api/admin/integrity/report', {
+        employeeId: Number(employeeId),
+        week: week,
+        hash: hash
+      });
+      var result = $('report-integrity-result');
+      result.classList.toggle('is-error', !data.matches);
+      if (data.matches) {
+        result.textContent = 'El hash coincide con el reporte actual de ' + data.employee.code + ' · ' +
+          data.employee.name + ' para la semana del ' + data.weekStart + '.';
+      } else {
+        result.textContent = 'El hash no coincide con el reporte actual; los datos cambiaron después de la exportación. Hash actual: ' + data.hash;
+      }
+      result.hidden = false;
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('report-integrity-error', error.message || 'No se pudo verificar el reporte');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   /* ---------- password ---------- */
 
   function openPasswordDialog() {
@@ -1444,6 +1547,8 @@
     });
 
     $('refresh-audit-btn').addEventListener('click', loadAudit);
+    $('integrity-verify-btn').addEventListener('click', verifyAuditIntegrity);
+    $('report-integrity-form').addEventListener('submit', verifyReportIntegrity);
     $('password-form').addEventListener('submit', savePassword);
     $('revoke-links-confirm').addEventListener('click', revokeLinks);
     $('revoke-links-dialog').addEventListener('close', function () {

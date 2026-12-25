@@ -93,7 +93,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 - **Comunicados**: envía un mensaje de texto por Telegram a todos los empleados activos que tengan su chat vinculado. Puede incluir una imagen opcional JPG, PNG o WebP de hasta 5 MB; con imagen, el texto se envía como pie de foto (máximo 1024 caracteres). Admite emojis escritos o pegados y ofrece botones de emojis frecuentes que los insertan en el cursor. Requiere el canal de Telegram configurado, activo y fuera de modo de prueba; no llega a empleados sin vincular ni inactivos. El envío queda en la bitácora.
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
 - **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.
-- **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones.
+- **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones. Incluye verificación de la cadena de integridad y del hash de reportes semanales; ver `docs/integridad.md`.
 - **Acceso de administración**: si el administrador olvidó su contraseña, desde la pantalla de acceso de la empresa puede usar **¿Olvidaste tu contraseña?**. Se envía a su correo registrado un enlace de un solo uso que caduca en `PASSWORD_RESET_MINUTES` minutos; al guardar la nueva contraseña se cierran sus sesiones abiertas. La plataforma también puede restablecerla desde **Empresas → Administradores → Cambiar contraseña**.
 
 ### Empleado y kiosco
@@ -217,7 +217,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 
@@ -234,6 +234,10 @@ npm run test:load
 ```
 
 Usa `TEST_DATABASE_URL`, crea un esquema temporal y lo elimina al finalizar. Siembra varias empresas con empleados y canales de Telegram en modo polling, sustituye solo las llamadas a `api.telegram.org` por un servidor falso local, ejecuta checadas concurrentes y carga HTTP de administración y PWA. Reporta RPS, latencias, errores, checadas y pollers concurrentes. En GitHub corre en `.github/workflows/carga.yml`. Detalles y resultado de referencia en `load/README.md`.
+
+## Integridad
+
+Las marcas originales no se pueden editar ni borrar: PostgreSQL rechaza esas operaciones y solo permite anular una marca activa. La bitácora es de solo anexo y cada entrada se encadena con SHA-256 por empresa; `integrity_heads` guarda el sello actual. En **Administración → Bitácora** se puede verificar la cadena y comprobar el hash de un reporte semanal contra los datos actuales. El comando `npm run verify:integrity` realiza la misma verificación para todas las empresas o para una. El procedimiento, alcance y límites están en `docs/integridad.md`.
 
 ## Despliegue en un servidor
 
@@ -300,6 +304,7 @@ src/app.js                servidor HTTP, resolución por host, rutas, panel y AP
 src/db.js                 esquema PostgreSQL, pool, transacciones y placeholders
 src/channels.js           credenciales cifradas y estado de canales por empresa
 src/domain.js             checadas, secuencias, reportes, aceptación y bitácora
+src/integrity.js          cadena de integridad y verificación de la bitácora
 src/auth.js               hash de PIN/contraseña, sesiones y cookies
 src/mail.js               envío SMTP y plantilla del correo de recuperación
 src/whatsapp.js           webhook, comandos y ubicación por WhatsApp
@@ -309,6 +314,7 @@ src/time.js               zona horaria y llaves de semana
 src/rateLimit.js          límite de intentos fallidos
 public/                   PWA, kiosco, administración, plataforma y recuperación de contraseña
 scripts/backup-db.js      respaldo con pg_dump
+scripts/verify-integrity.js  verificador de la cadena y de hashes de reportes
 scripts/check-schema.js   QA del esquema en CI
 deploy/backup-tlapo.sh    respaldo diario y copia en OCI
 deploy/check-backups.sh   guardia de respaldos
@@ -318,6 +324,7 @@ playwright.config.js
 scripts/set-platform-password.js / set-admin-password.js
 scripts/set-telegram-webhook.js
 tests/                    pruebas automatizadas
+docs/integridad.md        procedimiento de verificación para auditoría
 docs/                     cumplimiento y lineamientos internos
 ```
 

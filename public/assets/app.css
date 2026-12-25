@@ -598,6 +598,10 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .broadcast-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .broadcast-actions { display: flex; justify-content: flex-end; }
 #broadcast-confirm-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }
+.integrity-report-form { display: flex; flex-direction: column; gap: 12px; }
+.integrity-report-actions { display: flex; justify-content: flex-end; }
+#integrity-result, #report-integrity-result { overflow-wrap: anywhere; }
+.notice.is-error { border-left-color: var(--accent-strong); color: var(--accent-strong); }
 #channel-config-notice { margin-bottom: 16px; }
 
 /* Employee punch view */

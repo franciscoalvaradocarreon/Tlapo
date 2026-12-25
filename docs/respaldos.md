@@ -30,6 +30,8 @@ El script `deploy/restore-tlapo-test.sh`:
 
 No se comparan conteos de filas contra producción porque la base sigue recibiendo marcas y cambios después de las 02:30 UTC; esa comparación daría falsos negativos. La prueba valida que el respaldo se restaura completo, conserva el esquema y permite leer todas las tablas.
 
+Después de restaurar, ejecuta `npm run verify:integrity` con el `.env` de la base restaurada para comprobar la cadena de la bitácora y su sello actual. El procedimiento y sus límites están en `docs/integridad.md`.
+
 Comandos manuales:
 
 ```bash

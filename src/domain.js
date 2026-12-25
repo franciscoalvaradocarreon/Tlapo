@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const time = require('./time');
+const integrity = require('./integrity');
 
 const DAY_MS = 86400000;
 
@@ -34,20 +35,49 @@ function adminEmployee(row) {
 
 async function writeAudit(db, entry) {
   if (!entry || !entry.companyId) throw new Error('writeAudit requiere companyId');
-  await db.prepare(
-    'INSERT INTO audit_log (company_id, at, actor_type, actor_id, actor_label, action, entity, entity_id, details, ip) VALUES (?,?,?,?,?,?,?,?,?,?)'
-  ).run(
-    entry.companyId,
-    entry.at || Date.now(),
-    entry.actorType || 'system',
-    entry.actorId === undefined ? null : entry.actorId,
-    entry.actorLabel || null,
-    entry.action,
-    entry.entity || null,
-    entry.entityId === undefined || entry.entityId === null ? null : String(entry.entityId),
-    entry.details === undefined ? null : JSON.stringify(entry.details),
-    entry.ip || null
-  );
+  const at = entry.at || Date.now();
+  const detailsText = entry.details === undefined ? null : JSON.stringify(entry.details);
+  const write = async (tx) => {
+    await tx.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('tlapo_audit|' + entry.companyId);
+    const head = await tx.prepare('SELECT chain_seq, entry_hash FROM integrity_heads WHERE company_id = ?').get(entry.companyId);
+    const seq = head ? Number(head.chain_seq) + 1 : 1;
+    const prevHash = head ? head.entry_hash : integrity.AUDIT_GENESIS_HASH;
+    const fields = integrity.auditFieldsFromRow({
+      company_id: entry.companyId,
+      chain_seq: seq,
+      at: at,
+      actor_type: entry.actorType || 'system',
+      actor_id: entry.actorId === undefined ? null : entry.actorId,
+      actor_label: entry.actorLabel || null,
+      action: entry.action,
+      entity: entry.entity || null,
+      entity_id: entry.entityId === undefined || entry.entityId === null ? null : String(entry.entityId),
+      details: detailsText,
+      ip: entry.ip || null
+    });
+    const hash = integrity.computeAuditHash(fields, prevHash);
+    const inserted = await tx.prepare(`
+      INSERT INTO audit_log (
+        company_id, at, actor_type, actor_id, actor_label, action, entity, entity_id, details, ip,
+        chain_seq, prev_hash, entry_hash
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+    `).run(
+      fields.companyId, fields.at, fields.actorType, fields.actorId, fields.actorLabel,
+      fields.action, fields.entity, fields.entityId, fields.details, fields.ip,
+      fields.seq, prevHash, hash
+    );
+    await tx.prepare(`
+      INSERT INTO integrity_heads (company_id, chain_seq, entry_hash, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT (company_id) DO UPDATE SET
+        chain_seq = excluded.chain_seq,
+        entry_hash = excluded.entry_hash,
+        updated_at = excluded.updated_at
+    `).run(fields.companyId, fields.seq, hash, fields.at);
+    return inserted.lastInsertRowid;
+  };
+  if (db.isTransaction) return write(db);
+  return db.tx(write);
 }
 
 async function getSetting(db, companyId, key, fallback = null) {
@@ -301,7 +331,16 @@ async function voidPunch(db, options) {
       action: 'punch.voided',
       entity: 'punch',
       entityId: punch.id,
-      details: { employeeId: punch.employee_id, kind: punch.kind, at: punch.at, reason: reason.trim() },
+      details: {
+        employeeId: punch.employee_id,
+        kind: punch.kind,
+        at: punch.at,
+        reason: reason.trim(),
+        previousStatus: 'active',
+        newStatus: 'voided',
+        voidedAt: now,
+        voidedBy: adminId
+      },
       ip
     });
     return { ok: true, punch: await tx.prepare('SELECT * FROM punches WHERE company_id = ? AND id = ?').get(companyId, punch.id) };

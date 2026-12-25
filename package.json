@@ -14,6 +14,7 @@
     "set-platform-password": "node --env-file-if-exists=.env scripts/set-platform-password.js",
     "reset-platform-2fa": "node --env-file-if-exists=.env scripts/reset-platform-2fa.js",
     "set-telegram-webhook": "node --env-file-if-exists=.env scripts/set-telegram-webhook.js",
+    "verify:integrity": "node --env-file-if-exists=.env scripts/verify-integrity.js",
     "backup": "node --env-file-if-exists=.env scripts/backup-db.js"
   },
   "engines": {

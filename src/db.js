@@ -2,6 +2,7 @@
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { Pool, types } = require('pg');
+const integrity = require('./integrity');
 
 // Los IDs y las marcas de tiempo se guardan como BIGINT (milisegundos epoch).
 // Convertimos int8 y numeric a Number; los valores del dominio caben en 2^53.
@@ -17,6 +18,7 @@ const RLS_TABLES = [
   'channel_links',
   'company_channels',
   'employees',
+  'integrity_heads',
   'platform_audit',
   'punches',
   'sessions',
@@ -250,6 +252,17 @@ CREATE TABLE IF NOT EXISTS audit_log (
   ip TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(company_id, at);
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS chain_seq BIGINT;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS prev_hash TEXT;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS entry_hash TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_chain_seq ON audit_log(company_id, chain_seq);
+
+CREATE TABLE IF NOT EXISTS integrity_heads (
+  company_id BIGINT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  chain_seq BIGINT NOT NULL,
+  entry_hash TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -372,7 +385,49 @@ ALTER TABLE company_channels
   ADD COLUMN IF NOT EXISTS credential_source TEXT NOT NULL DEFAULT 'company'
   CHECK (credential_source IN ('company', 'platform'));
 
+CREATE OR REPLACE FUNCTION tl_punches_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Las marcas no se pueden eliminar';
+  END IF;
+  IF OLD.status <> 'active' THEN
+    RAISE EXCEPTION 'Una marca anulada no se puede modificar';
+  END IF;
+  IF (to_jsonb(OLD) - ARRAY['status', 'void_reason', 'voided_at', 'voided_by'])
+     IS DISTINCT FROM (to_jsonb(NEW) - ARRAY['status', 'void_reason', 'voided_at', 'voided_by']) THEN
+    RAISE EXCEPTION 'Los datos originales de la marca son inalterables';
+  END IF;
+  IF NEW.status <> 'voided' THEN
+    RAISE EXCEPTION 'Solo se permite anular una marca activa';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS punches_integrity_guard ON punches;
+CREATE TRIGGER punches_integrity_guard
+  BEFORE UPDATE OR DELETE ON punches
+  FOR EACH ROW EXECUTE FUNCTION tl_punches_guard();
+
+CREATE OR REPLACE FUNCTION tl_audit_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'La bitacora es de solo anexo: no se permite %', TG_OP;
+END;
+$$;
+
 ${RLS_SQL}
+`;
+
+const AUDIT_GUARD_SQL = `
+DROP TRIGGER IF EXISTS audit_log_guard ON audit_log;
+CREATE TRIGGER audit_log_guard
+  BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION tl_audit_guard();
+DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;
+CREATE TRIGGER audit_log_no_truncate
+  BEFORE TRUNCATE ON audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION tl_audit_guard();
 `;
 
 /**
@@ -535,7 +590,7 @@ function createDatabase(options = {}) {
           (sql, params) => client.query(sql, params),
           (sql) => client.query(sql)
         ),
-        { tx: db.tx }
+        { tx: db.tx, isTransaction: true }
       );
       const result = await fn(txdb);
       await client.query('COMMIT');
@@ -555,6 +610,54 @@ function createDatabase(options = {}) {
   return db;
 }
 
+async function backfillAuditIntegrity(client) {
+  const stats = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE chain_seq IS NULL OR prev_hash IS NULL OR entry_hash IS NULL)::int AS missing
+    FROM audit_log
+  `);
+  const total = stats.rows[0].total;
+  const missing = stats.rows[0].missing;
+  if (!total || missing === 0) return;
+  if (missing !== total) {
+    console.error('[integridad] la bitácora tiene entradas con y sin sello; no se completó automáticamente');
+    return;
+  }
+
+  const result = await client.query(`
+    SELECT id, company_id, at, actor_type, actor_id, actor_label, action, entity, entity_id, details, ip
+    FROM audit_log
+    ORDER BY company_id, id
+  `);
+  let currentCompany = null;
+  let sequence = 0;
+  let previousHash = integrity.AUDIT_GENESIS_HASH;
+  const heads = new Map();
+  for (const row of result.rows) {
+    if (row.company_id !== currentCompany) {
+      currentCompany = row.company_id;
+      sequence = 0;
+      previousHash = integrity.AUDIT_GENESIS_HASH;
+    }
+    sequence += 1;
+    const fields = integrity.auditFieldsFromRow(Object.assign({}, row, { chain_seq: sequence }));
+    const hash = integrity.computeAuditHash(fields, previousHash);
+    await client.query(
+      'UPDATE audit_log SET chain_seq = $1, prev_hash = $2, entry_hash = $3 WHERE id = $4',
+      [sequence, previousHash, hash, row.id]
+    );
+    previousHash = hash;
+    heads.set(currentCompany, { sequence, hash, at: row.at });
+  }
+  await client.query('DELETE FROM integrity_heads');
+  for (const [companyId, head] of heads) {
+    await client.query(
+      'INSERT INTO integrity_heads (company_id, chain_seq, entry_hash, updated_at) VALUES ($1, $2, $3, $4)',
+      [companyId, head.sequence, head.hash, head.at]
+    );
+  }
+}
+
 async function ensureSchema(db) {
   // Un solo cliente + advisory xact lock evita que dos instancias creen el esquema a la vez.
   const client = await db.pool.connect();
@@ -562,6 +665,11 @@ async function ensureSchema(db) {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('tlapo_schema'))");
     await client.query(SCHEMA);
+    await client.query("SELECT set_config('app.is_platform', 'on', true)");
+    await client.query('DROP TRIGGER IF EXISTS audit_log_guard ON audit_log');
+    await client.query('DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log');
+    await backfillAuditIntegrity(client);
+    await client.query(AUDIT_GUARD_SQL);
     await client.query('COMMIT');
   } catch (error) {
     try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }

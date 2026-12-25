@@ -2265,11 +2265,11 @@ test('RLS: aislamiento por company_id y contexto de plataforma', async () => {
     const tableChecks = await ctx.app.db.prepare(
       "SELECT COUNT(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relrowsecurity AND c.relforcerowsecurity"
     ).get(ctx.schema);
-    assert.equal(tableChecks.n, 18);
+    assert.equal(tableChecks.n, 19);
     const policyChecks = await ctx.app.db.prepare(
       'SELECT COUNT(*)::int AS n FROM pg_policies WHERE schemaname = ? AND policyname = ?'
     ).get(ctx.schema, 'company_isolation');
-    assert.equal(policyChecks.n, 18);
+    assert.equal(policyChecks.n, 19);
 
     const client = await ctx.app.db.pool.connect();
     try {

@@ -11,6 +11,7 @@ const auth = require('./auth');
 const time = require('./time');
 const validators = require('./validators');
 const domain = require('./domain');
+const integrity = require('./integrity');
 const geo = require('./geo');
 const whatsapp = require('./whatsapp');
 const telegram = require('./telegram');
@@ -1405,6 +1406,7 @@ async function createApplication(options = {}) {
       if (typeof body.enabled !== 'boolean') {
         throw new HttpError(400, 'invalid', 'El estado del canal debe ser verdadero o falso');
       }
+      const runtimeBefore = await tenantChannelRuntime(company.id, channel);
       await channels.setChannelEnabled(db, company.id, channel, body.enabled);
       await domain.writeAudit(db, {
         companyId: company.id,
@@ -1413,7 +1415,7 @@ async function createApplication(options = {}) {
         actorLabel: adminCtx.admin.username,
         action: 'channel.updated',
         entity: 'settings',
-        details: { channel, enabled: body.enabled },
+        details: { channel, enabled: body.enabled, previousEnabled: !!(runtimeBefore && runtimeBefore.enabled) },
         ip: clientIp(req),
         at: currentMs()
       });
@@ -1521,6 +1523,7 @@ async function createApplication(options = {}) {
       if (typeof body.requireLocation !== 'boolean') {
         throw new HttpError(400, 'invalid', 'requireLocation debe ser verdadero o falso');
       }
+      const previousRequireLocation = (await domain.getSetting(db, company.id, 'require_location', '0')) === '1';
       await domain.setSetting(db, company.id, 'require_location', body.requireLocation ? '1' : '0');
       await domain.writeAudit(db, {
         companyId: company.id,
@@ -1529,7 +1532,7 @@ async function createApplication(options = {}) {
         actorLabel: adminCtx.admin.username,
         action: 'settings.updated',
         entity: 'settings',
-        details: { requireLocation: body.requireLocation },
+        details: { requireLocation: body.requireLocation, previousRequireLocation },
         ip: clientIp(req),
         at: currentMs()
       });
@@ -1585,14 +1588,17 @@ async function createApplication(options = {}) {
       const updates = [];
       const paramsList = [];
       const auditChanges = {};
+      const previousValues = {};
       let phoneChanged = false;
 
       if (Object.prototype.hasOwnProperty.call(body, 'name')) {
         const name = textField(body.name, 'El nombre', { max: 80 });
+        previousValues.name = row.name;
         updates.push('name = ?'); paramsList.push(name); auditChanges.name = name;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'role')) {
         const role = textField(body.role, 'El puesto', { required: false, max: 80 });
+        previousValues.role = row.role || '';
         updates.push('role = ?'); paramsList.push(role); auditChanges.role = role;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'phone')) {
@@ -1602,6 +1608,7 @@ async function createApplication(options = {}) {
           const dup = await db.prepare('SELECT id FROM employees WHERE company_id = ? AND phone = ? AND id <> ?').get(company.id, phone, id);
           if (dup) throw new HttpError(409, 'duplicate_phone', 'Ese teléfono ya está registrado para otro empleado');
         }
+        previousValues.phone = row.phone || '';
         updates.push('phone = ?'); paramsList.push(phone); auditChanges.phone = phone || '';
       }
       if (Object.prototype.hasOwnProperty.call(body, 'pin')) {
@@ -1612,6 +1619,7 @@ async function createApplication(options = {}) {
       let activeChanged = false;
       if (Object.prototype.hasOwnProperty.call(body, 'active')) {
         if (typeof body.active !== 'boolean') throw new HttpError(400, 'invalid', 'El estado debe ser verdadero o falso');
+        previousValues.active = !!row.active;
         activeChanged = body.active !== !!row.active;
         updates.push('active = ?'); paramsList.push(body.active ? 1 : 0);
         if (body.active && !row.active) {
@@ -1640,6 +1648,7 @@ async function createApplication(options = {}) {
           employeeId: id
         });
       }
+      auditChanges.previousValues = previousValues;
       await domain.writeAudit(db, {
         companyId: company.id,
         actorType: 'admin',
@@ -1765,6 +1774,60 @@ async function createApplication(options = {}) {
               ip: row.ip
             };
           })
+        }
+      };
+    }
+
+    async function adminIntegrity(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const result = await integrity.verifyCompanyAudit(db, company.id);
+      return {
+        status: 200,
+        body: {
+          ok: result.ok,
+          entries: result.entries,
+          head: result.head,
+          problems: result.problems,
+          totalProblems: result.totalProblems,
+          checkedAt: currentMs()
+        }
+      };
+    }
+
+    async function adminVerifyReportIntegrity(req, body) {
+      const company = req.company;
+      await requireAdmin(req);
+      const employeeId = parseId(body && body.employeeId);
+      if (!employeeId) throw new HttpError(400, 'invalid', 'Id de empleado inválido');
+      const weekStart = time.normalizeWeekStart(body && body.week);
+      if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
+      const hash = body && typeof body.hash === 'string' ? body.hash.trim().toLowerCase() : '';
+      if (!/^[0-9a-f]{64}$/.test(hash)) {
+        throw new HttpError(400, 'invalid_hash', 'El hash del reporte debe tener 64 caracteres hexadecimales');
+      }
+      const employee = await db.prepare(
+        'SELECT id FROM employees WHERE company_id = ? AND id = ?'
+      ).get(company.id, employeeId);
+      if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+      const report = await domain.buildWeekReport(db, {
+        companyId: company.id,
+        employeeId: employeeId,
+        weekStart: weekStart,
+        tz: company.timezone,
+        now: currentMs()
+      });
+      return {
+        status: 200,
+        body: {
+          ok: report.hash === hash,
+          matches: report.hash === hash,
+          employee: report.employee,
+          weekStart: report.weekStart,
+          weekEnd: report.weekEnd,
+          hash: report.hash,
+          providedHash: hash,
+          acceptance: report.acceptance
         }
       };
     }
@@ -3517,6 +3580,8 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/admin/punches'), scope: 'tenant', handler: async (ctx) => adminCreateManualPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/void'), scope: 'tenant', handler: async (ctx) => adminVoidPunch(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/audit'), scope: 'tenant', handler: async (ctx) => adminAudit(ctx.req, ctx.url) },
+      { method: 'GET', pattern: compilePattern('/api/admin/integrity'), scope: 'tenant', handler: async (ctx) => adminIntegrity(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/integrity/report'), scope: 'tenant', handler: async (ctx) => adminVerifyReportIntegrity(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/sites'), scope: 'tenant', handler: async (ctx) => adminSites(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/admin/sites'), scope: 'tenant', handler: async (ctx) => adminCreateSite(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/sites/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateSite(ctx.req, ctx.params, await readJson(ctx.req)) },
