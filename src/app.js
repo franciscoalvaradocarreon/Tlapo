@@ -2523,20 +2523,257 @@ async function createApplication(options = {}) {
       };
     }
 
-    async function adminTelegramAudience(req) {
+    const EMPLOYEE_GROUP_SELECT = `
+      SELECT g.id, g.name, g.created_at, g.updated_at,
+        COUNT(m.employee_id)::int AS member_count,
+        COUNT(*) FILTER (WHERE e.active = 1)::int AS active_member_count,
+        COUNT(*) FILTER (WHERE e.active = 1 AND EXISTS (
+          SELECT 1 FROM telegram_links tl
+          WHERE tl.company_id = e.company_id AND tl.employee_id = e.id
+        ))::int AS telegram_recipients
+      FROM employee_groups g
+      LEFT JOIN employee_group_members m ON m.group_id = g.id AND m.company_id = g.company_id
+      LEFT JOIN employees e ON e.id = m.employee_id AND e.company_id = m.company_id
+    `;
+
+    function employeeGroupView(row, memberIds) {
+      return {
+        id: row.id,
+        name: row.name,
+        memberIds: memberIds,
+        memberCount: row.member_count,
+        activeMemberCount: row.active_member_count,
+        telegramRecipients: row.telegram_recipients,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      };
+    }
+
+    async function employeeGroupViewFor(companyId, id) {
+      const row = await db.prepare(
+        EMPLOYEE_GROUP_SELECT + ' WHERE g.company_id = ? AND g.id = ? GROUP BY g.id'
+      ).get(companyId, id);
+      if (!row) return null;
+      const members = await db.prepare(
+        'SELECT employee_id FROM employee_group_members WHERE company_id = ? AND group_id = ? ORDER BY employee_id ASC'
+      ).all(companyId, id);
+      return employeeGroupView(row, members.map((item) => item.employee_id));
+    }
+
+    async function normalizeGroupMemberIds(value, companyId) {
+      if (value === undefined) return undefined;
+      if (value === null) return [];
+      if (!Array.isArray(value)) throw new HttpError(400, 'invalid', 'Los empleados del grupo deben ser una lista');
+      const ids = [];
+      for (const raw of value) {
+        const id = parseId(raw);
+        if (!id) throw new HttpError(400, 'invalid', 'Uno de los empleados del grupo no es válido');
+        if (!ids.includes(id)) ids.push(id);
+      }
+      for (const id of ids) {
+        const employee = await db.prepare('SELECT id FROM employees WHERE company_id = ? AND id = ?').get(companyId, id);
+        if (!employee) throw new HttpError(400, 'invalid', 'Uno de los empleados del grupo no pertenece a la empresa');
+      }
+      return ids;
+    }
+
+    function validateEmployeeGroupName(raw) {
+      const name = textField(raw, 'El nombre del grupo', { max: 80 });
+      if (name.toLowerCase() === 'todos') {
+        throw new HttpError(400, 'invalid', 'El nombre Todos está reservado para el envío a todos los empleados');
+      }
+      return name;
+    }
+
+    async function adminEmployeeGroups(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const rows = await db.prepare(
+        EMPLOYEE_GROUP_SELECT + ' WHERE g.company_id = ? GROUP BY g.id ORDER BY LOWER(g.name) ASC, g.id ASC'
+      ).all(company.id);
+      const memberRows = await db.prepare(
+        'SELECT group_id, employee_id FROM employee_group_members WHERE company_id = ? ORDER BY employee_id ASC'
+      ).all(company.id);
+      const membersByGroup = new Map();
+      for (const row of memberRows) {
+        const list = membersByGroup.get(row.group_id) || [];
+        list.push(row.employee_id);
+        membersByGroup.set(row.group_id, list);
+      }
+      return {
+        status: 200,
+        body: {
+          groups: rows.map((row) => employeeGroupView(row, membersByGroup.get(row.id) || []))
+        }
+      };
+    }
+
+    async function adminCreateEmployeeGroup(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const name = validateEmployeeGroupName(body.name);
+      const memberIds = await normalizeGroupMemberIds(body.employeeIds === undefined ? [] : body.employeeIds, company.id);
+      if (await db.prepare(
+        'SELECT id FROM employee_groups WHERE company_id = ? AND lower(name) = lower(?)'
+      ).get(company.id, name)) {
+        throw new HttpError(409, 'duplicate', 'Ya existe un grupo con ese nombre');
+      }
+      const nowMs = currentMs();
+      let groupId;
+      try {
+        groupId = await db.tx(async (tx) => {
+          const inserted = await tx.prepare(
+            'INSERT INTO employee_groups (company_id, name, created_at, updated_at) VALUES (?,?,?,?) RETURNING id'
+          ).run(company.id, name, nowMs, nowMs);
+          const id = inserted.lastInsertRowid;
+          for (const employeeId of memberIds) {
+            await tx.prepare(
+              'INSERT INTO employee_group_members (company_id, group_id, employee_id) VALUES (?,?,?)'
+            ).run(company.id, id, employeeId);
+          }
+          await domain.writeAudit(tx, {
+            companyId: company.id,
+            actorType: 'admin',
+            actorId: adminCtx.admin.id,
+            actorLabel: adminCtx.admin.username,
+            action: 'employee_group.created',
+            entity: 'employee_group',
+            entityId: id,
+            details: { name, memberIds },
+            ip: clientIp(req),
+            at: nowMs
+          });
+          return id;
+        });
+      } catch (error) {
+        if (error && error.code === '23505') throw new HttpError(409, 'duplicate', 'Ya existe un grupo con ese nombre');
+        throw error;
+      }
+      return { status: 201, body: { group: await employeeGroupViewFor(company.id, groupId) } };
+    }
+
+    async function adminUpdateEmployeeGroup(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de grupo inválido');
+      const existing = await db.prepare('SELECT * FROM employee_groups WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!existing) throw new HttpError(404, 'not_found', 'Grupo de empleados no encontrado');
+      let name = existing.name;
+      if (Object.prototype.hasOwnProperty.call(body, 'name')) name = validateEmployeeGroupName(body.name);
+      const memberIds = await normalizeGroupMemberIds(body.employeeIds, company.id);
+      if (name.toLowerCase() !== existing.name.toLowerCase() || name !== existing.name) {
+        if (await db.prepare(
+          'SELECT id FROM employee_groups WHERE company_id = ? AND lower(name) = lower(?) AND id <> ?'
+        ).get(company.id, name, id)) {
+          throw new HttpError(409, 'duplicate', 'Ya existe un grupo con ese nombre');
+        }
+      }
+      const previousMembers = await db.prepare(
+        'SELECT employee_id FROM employee_group_members WHERE company_id = ? AND group_id = ? ORDER BY employee_id ASC'
+      ).all(company.id, id);
+      const previousMemberIds = previousMembers.map((row) => row.employee_id);
+      const nowMs = currentMs();
+      if (name === existing.name && memberIds === undefined) {
+        return { status: 200, body: { group: await employeeGroupViewFor(company.id, id) } };
+      }
+      try {
+        await db.tx(async (tx) => {
+          await tx.prepare('UPDATE employee_groups SET name = ?, updated_at = ? WHERE company_id = ? AND id = ?')
+            .run(name, nowMs, company.id, id);
+          if (memberIds !== undefined) {
+            await tx.prepare('DELETE FROM employee_group_members WHERE company_id = ? AND group_id = ?').run(company.id, id);
+            for (const employeeId of memberIds) {
+              await tx.prepare(
+                'INSERT INTO employee_group_members (company_id, group_id, employee_id) VALUES (?,?,?)'
+              ).run(company.id, id, employeeId);
+            }
+          }
+          await domain.writeAudit(tx, {
+            companyId: company.id,
+            actorType: 'admin',
+            actorId: adminCtx.admin.id,
+            actorLabel: adminCtx.admin.username,
+            action: 'employee_group.updated',
+            entity: 'employee_group',
+            entityId: id,
+            details: {
+              name,
+              memberIds: memberIds === undefined ? previousMemberIds : memberIds,
+              previousName: existing.name,
+              previousMemberIds
+            },
+            ip: clientIp(req),
+            at: nowMs
+          });
+        });
+      } catch (error) {
+        if (error && error.code === '23505') throw new HttpError(409, 'duplicate', 'Ya existe un grupo con ese nombre');
+        throw error;
+      }
+      return { status: 200, body: { group: await employeeGroupViewFor(company.id, id) } };
+    }
+
+    async function adminDeleteEmployeeGroup(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de grupo inválido');
+      const row = await db.prepare('SELECT * FROM employee_groups WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Grupo de empleados no encontrado');
+      const memberRows = await db.prepare(
+        'SELECT employee_id FROM employee_group_members WHERE company_id = ? AND group_id = ? ORDER BY employee_id ASC'
+      ).all(company.id, id);
+      await db.prepare('DELETE FROM employee_groups WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'employee_group.deleted',
+        entity: 'employee_group',
+        entityId: id,
+        details: { name: row.name, memberIds: memberRows.map((item) => item.employee_id) },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function adminTelegramAudience(req, url) {
       const company = req.company;
       await requireAdmin(req);
       const runtime = await tenantChannelRuntime(company.id, 'telegram');
-      const counts = await db.prepare(`
-        SELECT
-          COUNT(*) FILTER (WHERE active = 1)::int AS active_employees,
-          COUNT(*) FILTER (WHERE active = 1 AND EXISTS (
-            SELECT 1 FROM telegram_links tl
-            WHERE tl.company_id = employees.company_id AND tl.employee_id = employees.id
-          ))::int AS recipients
-        FROM employees
-        WHERE company_id = ?
-      `).get(company.id);
+      let group = null;
+      const groupParam = url.searchParams.get('groupId');
+      if (groupParam) {
+        const groupId = parseId(groupParam);
+        if (!groupId) throw new HttpError(400, 'invalid', 'Grupo de empleados inválido');
+        group = await db.prepare('SELECT id, name FROM employee_groups WHERE company_id = ? AND id = ?').get(company.id, groupId);
+        if (!group) throw new HttpError(404, 'not_found', 'Grupo de empleados no encontrado');
+      }
+      const counts = group
+        ? await db.prepare(`
+            SELECT
+              COUNT(*) FILTER (WHERE e.active = 1)::int AS active_employees,
+              COUNT(*) FILTER (WHERE e.active = 1 AND EXISTS (
+                SELECT 1 FROM telegram_links tl
+                WHERE tl.company_id = e.company_id AND tl.employee_id = e.id
+              ))::int AS recipients
+            FROM employee_group_members m
+            JOIN employees e ON e.id = m.employee_id AND e.company_id = m.company_id
+            WHERE m.company_id = ? AND m.group_id = ?
+          `).get(company.id, group.id)
+        : await db.prepare(`
+            SELECT
+              COUNT(*) FILTER (WHERE active = 1)::int AS active_employees,
+              COUNT(*) FILTER (WHERE active = 1 AND EXISTS (
+                SELECT 1 FROM telegram_links tl
+                WHERE tl.company_id = employees.company_id AND tl.employee_id = employees.id
+              ))::int AS recipients
+            FROM employees
+            WHERE company_id = ?
+          `).get(company.id);
       return {
         status: 200,
         body: {
@@ -2549,7 +2786,8 @@ async function createApplication(options = {}) {
             missing: runtime && Array.isArray(runtime.missing) ? runtime.missing : []
           },
           activeEmployees: counts ? counts.active_employees : 0,
-          recipients: counts ? counts.recipients : 0
+          recipients: counts ? counts.recipients : 0,
+          group: group ? { id: group.id, name: group.name } : null
         }
       };
     }
@@ -2573,6 +2811,13 @@ async function createApplication(options = {}) {
           ? 'El mensaje con imagen no puede exceder ' + TELEGRAM_BROADCAST_CAPTION_MAX_LENGTH + ' caracteres'
           : 'El mensaje no puede exceder ' + TELEGRAM_BROADCAST_MAX_LENGTH + ' caracteres');
       }
+      let group = null;
+      if (body && body.groupId !== undefined && body.groupId !== null && body.groupId !== '') {
+        const groupId = parseId(body.groupId);
+        if (!groupId) throw new HttpError(400, 'invalid', 'Grupo de empleados inválido');
+        group = await db.prepare('SELECT id, name FROM employee_groups WHERE company_id = ? AND id = ?').get(company.id, groupId);
+        if (!group) throw new HttpError(404, 'not_found', 'Grupo de empleados no encontrado');
+      }
       if (!telegramBroadcastLimiter.tryAcquire('telegram-broadcast|' + company.id)) {
         throw new HttpError(429, 'rate_limited', 'Demasiados comunicados. Espera un momento antes de enviar otro');
       }
@@ -2589,15 +2834,26 @@ async function createApplication(options = {}) {
       if (runtime.dryRun) {
         throw new HttpError(409, 'telegram_dry_run', 'El canal de Telegram está en modo de prueba; desactívalo para enviar comunicados');
       }
-      const recipients = await db.prepare(`
-        SELECT e.id, e.code, e.name, tl.chat_id
-        FROM telegram_links tl
-        JOIN employees e ON e.id = tl.employee_id AND e.company_id = tl.company_id
-        WHERE tl.company_id = ? AND e.active = 1
-        ORDER BY e.id
-      `).all(company.id);
+      const recipients = group
+        ? await db.prepare(`
+            SELECT e.id, e.code, e.name, tl.chat_id
+            FROM telegram_links tl
+            JOIN employees e ON e.id = tl.employee_id AND e.company_id = tl.company_id
+            JOIN employee_group_members gm ON gm.company_id = tl.company_id AND gm.employee_id = e.id AND gm.group_id = ?
+            WHERE tl.company_id = ? AND e.active = 1
+            ORDER BY e.id
+          `).all(group.id, company.id)
+        : await db.prepare(`
+            SELECT e.id, e.code, e.name, tl.chat_id
+            FROM telegram_links tl
+            JOIN employees e ON e.id = tl.employee_id AND e.company_id = tl.company_id
+            WHERE tl.company_id = ? AND e.active = 1
+            ORDER BY e.id
+          `).all(company.id);
       if (!recipients.length) {
-        throw new HttpError(409, 'no_recipients', 'No hay empleados activos con Telegram vinculado');
+        throw new HttpError(409, 'no_recipients', group
+          ? 'No hay empleados activos con Telegram vinculado en el grupo ' + group.name
+          : 'No hay empleados activos con Telegram vinculado');
       }
       const photo = image
         ? {
@@ -2644,7 +2900,9 @@ async function createApplication(options = {}) {
           failed: failures.length,
           messageLength: message.length,
           withImage: !!image,
-          imageBytes: image ? image.bytes : 0
+          imageBytes: image ? image.bytes : 0,
+          groupId: group ? group.id : null,
+          groupName: group ? group.name : null
         },
         ip: clientIp(req),
         at: currentMs()
@@ -2656,7 +2914,8 @@ async function createApplication(options = {}) {
           total: recipients.length,
           sent,
           failed: failures.length,
-          failures: failures.slice(0, 20)
+          failures: failures.slice(0, 20),
+          group: group ? { id: group.id, name: group.name } : null
         }
       };
     }
@@ -4410,9 +4669,13 @@ async function createApplication(options = {}) {
       { method: 'DELETE', pattern: compilePattern('/api/admin/shifts/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteShift(ctx.req, ctx.params) },
       { method: 'POST', pattern: compilePattern('/api/admin/shift-rotations'), scope: 'tenant', handler: async (ctx) => adminSaveShiftRotation(ctx.req, await readJson(ctx.req)) },
       { method: 'DELETE', pattern: compilePattern('/api/admin/shift-rotations/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteShiftRotation(ctx.req, ctx.params) },
+      { method: 'GET', pattern: compilePattern('/api/admin/employee-groups'), scope: 'tenant', handler: async (ctx) => adminEmployeeGroups(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/employee-groups'), scope: 'tenant', handler: async (ctx) => adminCreateEmployeeGroup(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/employee-groups/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployeeGroup(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/employee-groups/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteEmployeeGroup(ctx.req, ctx.params) },
       { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
-      { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req) },
+      { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req, ctx.url) },
       { method: 'POST', pattern: compilePattern('/api/admin/telegram/broadcast'), scope: 'tenant', handler: async (ctx) => adminSendTelegramBroadcast(ctx.req, await readJson(ctx.req, TELEGRAM_BROADCAST_BODY_LIMIT)) },
       { method: 'POST', pattern: compilePattern('/api/admin/password'), scope: 'tenant', handler: async (ctx) => adminChangePassword(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/export'), scope: 'tenant', handler: async (ctx) => adminExport(ctx.req, ctx.res, ctx.url) },

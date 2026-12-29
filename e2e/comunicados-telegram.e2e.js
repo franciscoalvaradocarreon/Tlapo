@@ -39,9 +39,9 @@ test('comunicados: envía por Telegram a todos los empleados activos vinculados'
     await expect(page).toHaveURL(/\/admin\.html$/);
     await expect(page.locator('#app-root')).toBeVisible();
 
-    await page.locator('.nav-item[data-view="comunicados"]').click();
+    await page.locator('#nav-comunicados-toggle').click();
     await expect(page.locator('#view-comunicados')).toBeVisible();
-    await expect(page.locator('#broadcast-audience')).toContainText('2 de 3 empleados activos con Telegram vinculado');
+    await expect(page.locator('#broadcast-audience')).toContainText('2 de 3 empleados activos del equipo con Telegram vinculado');
     await expect(page.locator('#broadcast-submit')).toBeEnabled();
 
     const baseMessage = 'Reunión general mañana a las 9:00 ';

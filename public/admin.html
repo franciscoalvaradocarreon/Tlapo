@@ -77,13 +77,22 @@
           </svg>
           Canales
         </button>
-        <button class="nav-item" type="button" data-view="comunicados">
+        <div class="nav-group" id="nav-comunicados-group">
+        <button class="nav-item nav-parent" id="nav-comunicados-toggle" type="button" aria-expanded="false" aria-controls="nav-comunicados-sub">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M22 2 11 13"></path>
             <path d="M22 2 15 22l-4-9-9-4Z"></path>
           </svg>
           Comunicados
+          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
         </button>
+        <div class="nav-sub" id="nav-comunicados-sub" hidden>
+          <button class="nav-subitem" type="button" data-communications-section="enviar">Enviar</button>
+          <button class="nav-subitem" type="button" data-communications-section="grupos">Grupos</button>
+        </div>
+        </div>
         <button class="nav-item" type="button" data-view="bitacora">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 6h13M8 12h13M8 18h13"></path>
@@ -348,11 +357,14 @@
           <header class="page-head">
             <div>
               <h1 id="comunicados-title">Comunicados</h1>
-              <p class="page-sub">Envía un mensaje por Telegram a todo el equipo</p>
+              <p class="page-sub" id="comunicados-sub">Envía un mensaje por Telegram al equipo o a un grupo</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" id="add-group-btn" type="button" hidden>Nuevo grupo</button>
             </div>
           </header>
 
-          <section class="card" aria-labelledby="broadcast-title">
+          <section class="card" id="comunicados-send-panel" aria-labelledby="broadcast-title">
             <header class="card-head">
               <div>
                 <h2 id="broadcast-title">Mensaje por Telegram</h2>
@@ -361,6 +373,11 @@
             </header>
             <p class="notice" id="broadcast-notice" hidden></p>
             <form class="broadcast-form" id="broadcast-form" novalidate>
+              <label class="field" for="broadcast-group">
+                <span class="field-label">Destinatarios</span>
+                <select class="select" id="broadcast-group"></select>
+                <span class="field-hint">Elige todos los empleados activos o un grupo creado en Comunicados → Grupos.</span>
+              </label>
               <label class="field" for="broadcast-message">
                 <span class="field-label">Mensaje</span>
                 <textarea class="textarea" id="broadcast-message" maxlength="3000" rows="6" placeholder="Escribe el mensaje que quieres enviar al equipo." required></textarea>
@@ -405,6 +422,19 @@
               </div>
             </form>
           </section>
+
+          <div id="comunicados-groups-panel" hidden>
+            <section class="card" aria-labelledby="groups-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="groups-title">Grupos de empleados</h2>
+                  <p class="card-sub">Agrupa personas por área o equipo para enviarles comunicados</p>
+                </div>
+              </header>
+              <p class="field-hint">El envío a todos los empleados activos siempre está disponible sin crear un grupo. Un empleado puede pertenecer a varios grupos; solo recibirán quienes estén activos y tengan Telegram vinculado.</p>
+              <div class="table-wrap" id="groups-table"></div>
+            </section>
+          </div>
         </section>
 
         <!-- Bitácora -->
@@ -1011,6 +1041,39 @@
       <button class="btn" type="button" data-close>Cancelar</button>
       <button class="btn btn-primary" id="broadcast-confirm-send" type="button">Enviar ahora</button>
     </div>
+  </dialog>
+
+  <dialog class="modal" id="group-dialog" aria-labelledby="group-dialog-title">
+    <form id="group-form" novalidate>
+      <div class="modal-head">
+        <h2 id="group-dialog-title">Nuevo grupo</h2>
+        <p>Agrupa empleados para enviarles comunicados por Telegram.</p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="group-id">
+        <label class="field" for="group-name">
+          <span class="field-label">Nombre del grupo</span>
+          <input class="input" id="group-name" maxlength="80" autocomplete="off" placeholder="Ej. Operaciones" required>
+        </label>
+        <div class="field">
+          <div class="group-members-head">
+            <span class="field-label">Empleados del grupo</span>
+            <div class="group-members-actions">
+              <button class="row-action" id="group-select-all" type="button">Todos</button>
+              <button class="row-action" id="group-clear-members" type="button">Ninguno</button>
+            </div>
+          </div>
+          <div class="group-members" id="group-members"></div>
+          <span class="field-hint" id="group-members-count">0 seleccionados</span>
+        </div>
+        <p class="field-hint">Un empleado puede pertenecer a varios grupos. El envío solo alcanza a quienes estén activos y tengan Telegram vinculado.</p>
+        <p class="form-error" id="group-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="group-save" type="submit">Guardar grupo</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

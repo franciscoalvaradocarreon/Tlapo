@@ -10,6 +10,8 @@ const expectedTables = [
   'channel_links',
   'companies',
   'company_channels',
+  'employee_group_members',
+  'employee_groups',
   'employees',
   'incident_types',
   'incidents',

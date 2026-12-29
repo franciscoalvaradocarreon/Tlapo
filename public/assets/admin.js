@@ -12,6 +12,8 @@
     view: 'asistencia',
     attendanceSection: 'semana',
     attendanceNavOpen: true,
+    communicationsSection: 'enviar',
+    communicationsNavOpen: false,
     tab: 'pairs',
     employees: [],
     employeesLoaded: false,
@@ -28,6 +30,8 @@
     broadcastDraft: '',
     broadcastImage: null,
     broadcastBusy: false,
+    broadcastGroupId: '',
+    employeeGroups: [],
     weekSeq: 0,
     voidPunchId: null,
     regularizePunchId: null,
@@ -69,6 +73,9 @@
     'shift.rotation.deleted': 'Rotación de turnos eliminada',
     'channel.updated': 'Canal de mensajería actualizado',
     'telegram.broadcast': 'Comunicado enviado por Telegram',
+    'employee_group.created': 'Grupo de empleados creado',
+    'employee_group.updated': 'Grupo de empleados actualizado',
+    'employee_group.deleted': 'Grupo de empleados eliminado',
     'telegram.linked': 'Chat de Telegram vinculado',
     'telegram.unlinked': 'Chat de Telegram desvinculado',
     'whatsapp.linked': 'WhatsApp vinculado'
@@ -282,6 +289,66 @@
     updateAttendanceNav();
   }
 
+  var COMMUNICATIONS_SECTIONS = {
+    enviar: { title: 'Comunicados', sub: 'Envía un mensaje por Telegram al equipo o a un grupo' },
+    grupos: { title: 'Grupos de empleados', sub: 'Organiza a las personas para enviar comunicados a un grupo' }
+  };
+
+  function normalizeCommunicationsSection(section) {
+    return Object.prototype.hasOwnProperty.call(COMMUNICATIONS_SECTIONS, section) ? section : 'enviar';
+  }
+
+  function updateCommunicationsNav() {
+    var onComunicados = state.view === 'comunicados';
+    var toggle = $('nav-comunicados-toggle');
+    var sub = $('nav-comunicados-sub');
+    if (!toggle || !sub) return;
+    sub.hidden = !state.communicationsNavOpen;
+    toggle.setAttribute('aria-expanded', state.communicationsNavOpen ? 'true' : 'false');
+    toggle.classList.toggle('is-active', onComunicados);
+    document.querySelectorAll('.nav-subitem[data-communications-section]').forEach(function (button) {
+      var active = onComunicados && button.dataset.communicationsSection === state.communicationsSection;
+      button.classList.toggle('is-active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
+
+  function renderCommunicationsSection() {
+    var section = normalizeCommunicationsSection(state.communicationsSection);
+    state.communicationsSection = section;
+    var isEnviar = section === 'enviar';
+    $('comunicados-title').textContent = COMMUNICATIONS_SECTIONS[section].title;
+    $('comunicados-sub').textContent = COMMUNICATIONS_SECTIONS[section].sub;
+    $('comunicados-send-panel').hidden = !isEnviar;
+    $('comunicados-groups-panel').hidden = isEnviar;
+    $('add-group-btn').hidden = isEnviar;
+    updateCommunicationsNav();
+  }
+
+  function showCommunicationsSection(section) {
+    var next = normalizeCommunicationsSection(section);
+    state.communicationsSection = next;
+    state.communicationsNavOpen = true;
+    if (state.view !== 'comunicados') {
+      showView('comunicados');
+    } else {
+      renderCommunicationsSection();
+      if (next === 'enviar') loadTelegramAudience();
+      else loadEmployeeGroups();
+    }
+  }
+
+  function toggleCommunicationsNav() {
+    if (state.view !== 'comunicados') {
+      state.communicationsNavOpen = true;
+      showCommunicationsSection(state.communicationsSection || 'enviar');
+      return;
+    }
+    state.communicationsNavOpen = !state.communicationsNavOpen;
+    updateCommunicationsNav();
+  }
+
   function showView(view) {
     var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'comunicados', 'bitacora'];
     var target = valid.indexOf(view) >= 0 ? view : 'asistencia';
@@ -295,15 +362,27 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    if (target === 'asistencia') renderAttendanceSection();
-    else updateAttendanceNav();
+    if (target === 'asistencia') {
+      state.attendanceNavOpen = true;
+      renderAttendanceSection();
+    } else {
+      state.attendanceNavOpen = false;
+      updateAttendanceNav();
+    }
+    if (target === 'comunicados') {
+      state.communicationsNavOpen = true;
+      renderCommunicationsSection();
+    } else {
+      state.communicationsNavOpen = false;
+      updateCommunicationsNav();
+    }
     if (target === 'empleados') {
       loadEmployees();
       if (!state.sitesLoaded) loadSites();
     }
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
-    else if (target === 'comunicados') loadTelegramAudience();
+    else if (target === 'comunicados') loadCommunicationsData();
     else if (target === 'bitacora') {
       loadAudit();
       prepareIntegrityForm();
@@ -1208,6 +1287,147 @@
     }
   }
 
+  /* ---------- employee groups ---------- */
+
+  function renderEmployeeGroups() {
+    var wrap = $('groups-table');
+    var groups = state.employeeGroups || [];
+    if (!groups.length) {
+      wrap.innerHTML = '<p class="empty">Aún no hay grupos. Crea el primero para organizar los envíos.</p>';
+      return;
+    }
+    wrap.innerHTML = '<table class="data-table">' +
+      '<thead><tr><th scope="col">Grupo</th><th scope="col" class="num">Integrantes</th>' +
+      '<th scope="col" class="num">Activos</th><th scope="col" class="num">Con Telegram</th>' +
+      '<th scope="col">Acción</th></tr></thead><tbody>' +
+      groups.map(function (group) {
+        return '<tr>' +
+          '<td class="tbl-employee">' + escapeHtml(group.name) + '</td>' +
+          '<td class="num">' + group.memberCount + '</td>' +
+          '<td class="num">' + group.activeMemberCount + '</td>' +
+          '<td class="num">' + group.telegramRecipients + '</td>' +
+          '<td><button class="row-action" type="button" data-edit-group="' + group.id + '">Editar</button> ' +
+            '<button class="row-action" type="button" data-remove-group="' + group.id + '">Eliminar</button></td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table>';
+  }
+
+  function renderBroadcastGroups() {
+    var select = $('broadcast-group');
+    var groups = state.employeeGroups || [];
+    var options = ['<option value="">Todos los empleados activos</option>'];
+    groups.forEach(function (group) {
+      options.push('<option value="' + group.id + '">' + escapeHtml(group.name) +
+        ' (' + group.activeMemberCount + (group.activeMemberCount === 1 ? ' activo' : ' activos') + ')</option>');
+    });
+    select.innerHTML = options.join('');
+    if (state.broadcastGroupId && !groups.some(function (group) {
+      return String(group.id) === String(state.broadcastGroupId);
+    })) {
+      state.broadcastGroupId = '';
+    }
+    select.value = state.broadcastGroupId || '';
+  }
+
+  async function loadEmployeeGroups() {
+    try {
+      var data = await RC.api.get('/api/admin/employee-groups');
+      state.employeeGroups = data.groups || [];
+      renderEmployeeGroups();
+      renderBroadcastGroups();
+      return true;
+    } catch (error) {
+      if (handleAuth(error)) return false;
+      RC.toast(error.message || 'No se pudieron cargar los grupos de empleados', 'error');
+      return false;
+    }
+  }
+
+  async function loadCommunicationsData() {
+    await loadEmployeeGroups();
+    await loadTelegramAudience();
+  }
+
+  function updateGroupMemberCount() {
+    var count = document.querySelectorAll('#group-members input[type="checkbox"]:checked').length;
+    $('group-members-count').textContent = count + (count === 1 ? ' seleccionado' : ' seleccionados');
+  }
+
+  function setAllGroupMembers(checked) {
+    document.querySelectorAll('#group-members input[type="checkbox"]').forEach(function (input) {
+      input.checked = checked;
+    });
+    updateGroupMemberCount();
+  }
+
+  async function openGroupDialog(group) {
+    if (!state.employeesLoaded) await loadEmployees();
+    var editing = !!group;
+    $('group-dialog-title').textContent = editing ? 'Editar grupo' : 'Nuevo grupo';
+    $('group-id').value = editing ? group.id : '';
+    $('group-name').value = editing ? group.name : '';
+    var selected = (editing ? (group.memberIds || []) : []).map(Number);
+    var members = (state.employees || []).slice();
+    $('group-members').innerHTML = members.length
+      ? members.map(function (employee) {
+        return '<label class="group-member" for="group-member-' + employee.id + '">' +
+          '<input type="checkbox" id="group-member-' + employee.id + '" value="' + employee.id + '"' +
+            (selected.indexOf(Number(employee.id)) >= 0 ? ' checked' : '') + '>' +
+          '<span>' + escapeHtml(employee.name) +
+            '<span class="cell-sub">' + escapeHtml(employee.code) +
+            (employee.role ? ' · ' + escapeHtml(employee.role) : '') +
+            (employee.active ? '' : ' · inactivo') + '</span>' +
+          '</span></label>';
+      }).join('')
+      : '<p class="empty">No hay empleados. Puedes crear el grupo vacío y agregar miembros después.</p>';
+    updateGroupMemberCount();
+    setError('group-error', '');
+    openDialog('group-dialog');
+  }
+
+  async function saveEmployeeGroup(event) {
+    event.preventDefault();
+    var id = $('group-id').value;
+    var editing = !!id;
+    var name = $('group-name').value.trim();
+    if (!name) return setError('group-error', 'Indica el nombre del grupo');
+    var employeeIds = Array.from(document.querySelectorAll('#group-members input[type="checkbox"]:checked'))
+      .map(function (input) { return Number(input.value); });
+    var saveButton = $('group-save');
+    saveButton.disabled = true;
+    setError('group-error', '');
+    try {
+      if (editing) await RC.api.patch('/api/admin/employee-groups/' + encodeURIComponent(id), { name: name, employeeIds: employeeIds });
+      else await RC.api.post('/api/admin/employee-groups', { name: name, employeeIds: employeeIds });
+      closeDialog('group-dialog');
+      RC.toast(editing ? 'Grupo actualizado' : 'Grupo creado');
+      await loadEmployeeGroups();
+      if (state.view === 'comunicados' && state.communicationsSection === 'enviar') await loadTelegramAudience();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('group-error', error.message || 'No se pudo guardar el grupo');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function removeEmployeeGroup(id) {
+    var group = (state.employeeGroups || []).find(function (item) { return String(item.id) === String(id); });
+    if (!group) return;
+    if (!window.confirm('¿Eliminar el grupo "' + group.name + '"? Los empleados no se eliminan; solo el grupo.')) return;
+    try {
+      await RC.api.del('/api/admin/employee-groups/' + encodeURIComponent(id));
+      RC.toast('Grupo eliminado');
+      if (String(state.broadcastGroupId) === String(id)) state.broadcastGroupId = '';
+      await loadEmployeeGroups();
+      if (state.view === 'comunicados' && state.communicationsSection === 'enviar') await loadTelegramAudience();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo eliminar el grupo', 'error');
+    }
+  }
+
   /* ---------- Telegram broadcasts ---------- */
 
   function broadcastChannelIssue(info) {
@@ -1215,7 +1435,9 @@
     if (!channel.configured) return 'El canal de Telegram no está configurado. Pide a la plataforma de Tlapo que complete las credenciales.';
     if (!channel.enabled) return 'El canal de Telegram está desactivado. Actívalo en Canales para poder enviar comunicados.';
     if (channel.dryRun) return 'El canal de Telegram está en modo de prueba. Desactiva “No enviar mensajes reales” en Canales antes de enviar.';
-    if (!info.recipients) return 'No hay empleados activos con Telegram vinculado. Pídeles que vinculen su chat desde la app.';
+    if (!info.recipients) return info.group
+      ? 'No hay empleados activos con Telegram vinculado en el grupo seleccionado.'
+      : 'No hay empleados activos con Telegram vinculado. Pídeles que vinculen su chat desde la app.';
     return '';
   }
 
@@ -1232,7 +1454,9 @@
     notice.hidden = !issue;
     var totalLabel = info.activeEmployees === 1 ? 'empleado activo' : 'empleados activos';
     var origin = info.channel.source === 'platform' ? 'Canal de Tlapo' : 'Canal propio';
-    $('broadcast-audience').textContent = info.recipients + ' de ' + info.activeEmployees + ' ' + totalLabel + ' con Telegram vinculado · ' + origin;
+    var scope = info.group ? 'del grupo ' + info.group.name : 'del equipo';
+    $('broadcast-audience').textContent = info.recipients + ' de ' + info.activeEmployees + ' ' + totalLabel +
+      ' ' + scope + ' con Telegram vinculado · ' + origin;
     $('broadcast-submit').disabled = !!issue || state.broadcastBusy;
   }
 
@@ -1242,7 +1466,9 @@
     state.telegramAudience = null;
     setError('broadcast-error', '');
     try {
-      state.telegramAudience = await RC.api.get('/api/admin/telegram/audience');
+      var audienceUrl = '/api/admin/telegram/audience' +
+        (state.broadcastGroupId ? '?groupId=' + encodeURIComponent(state.broadcastGroupId) : '');
+      state.telegramAudience = await RC.api.get(audienceUrl);
       renderTelegramAudience();
     } catch (error) {
       if (handleAuth(error)) return;
@@ -1348,7 +1574,8 @@
     if (!info || broadcastChannelIssue(info)) return;
     state.broadcastDraft = message;
     $('broadcast-confirm-sub').textContent = 'Se enviará a ' + info.recipients + ' ' +
-      (info.recipients === 1 ? 'empleado activo' : 'empleados activos') + ' con Telegram vinculado.';
+      (info.recipients === 1 ? 'empleado activo' : 'empleados activos') +
+      (info.group ? ' del grupo ' + info.group.name : ' del equipo') + ' con Telegram vinculado.';
     $('broadcast-confirm-preview').textContent = message;
     var confirmImage = $('broadcast-confirm-image');
     if (state.broadcastImage) {
@@ -1374,6 +1601,7 @@
     setError('broadcast-confirm-error', '');
     try {
       var payload = { message: message };
+      if (state.broadcastGroupId) payload.groupId = Number(state.broadcastGroupId);
       if (state.broadcastImage) payload.imageDataUrl = state.broadcastImage.dataUrl;
       var result = await RC.api.post('/api/admin/telegram/broadcast', payload);
       state.broadcastBusy = false;
@@ -2240,13 +2468,18 @@
           d.effectiveFromMonth ? d.effectiveFromMonth.slice(0, 7) : '',
           (d.pattern || []).map(function (item) { return item.name; }).join(' → ')
         ].filter(Boolean).join(' · ');
+      case 'employee_group.created':
+      case 'employee_group.updated':
+      case 'employee_group.deleted':
+        return [d.name, ((d.memberIds || []).length) + ' integrantes'].join(' · ');
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
       case 'telegram.broadcast':
         return [
           (d.sent || 0) + ' enviados',
           (d.failed || 0) + ' fallidos',
-          d.total ? 'de ' + d.total : ''
+          d.total ? 'de ' + d.total : '',
+          d.groupName ? 'Grupo: ' + d.groupName : ''
         ].filter(Boolean).join(' · ');
       case 'telegram.linked':
         return 'Chat de Telegram vinculado';
@@ -2444,9 +2677,15 @@
       button.addEventListener('click', function () { showView(button.dataset.view); });
     });
     $('nav-asistencia-toggle').addEventListener('click', toggleAttendanceNav);
-    document.querySelectorAll('.nav-subitem').forEach(function (button) {
+    document.querySelectorAll('.nav-subitem[data-attendance-section]').forEach(function (button) {
       button.addEventListener('click', function () {
         showAttendanceSection(button.dataset.attendanceSection);
+      });
+    });
+    $('nav-comunicados-toggle').addEventListener('click', toggleCommunicationsNav);
+    document.querySelectorAll('.nav-subitem[data-communications-section]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        showCommunicationsSection(button.dataset.communicationsSection);
       });
     });
 
@@ -2559,6 +2798,10 @@
       toggleChannel(button.dataset.channel, button.dataset.enabled === 'true');
     });
     $('broadcast-form').addEventListener('submit', openBroadcastConfirm);
+    $('broadcast-group').addEventListener('change', function () {
+      state.broadcastGroupId = $('broadcast-group').value;
+      loadTelegramAudience();
+    });
     $('broadcast-message').addEventListener('input', updateBroadcastCount);
     $('broadcast-emojis').addEventListener('mousedown', function (event) {
       if (event.target.closest('[data-emoji]')) event.preventDefault();
@@ -2583,6 +2826,23 @@
       setError('broadcast-confirm-error', '');
       $('broadcast-confirm-image').hidden = true;
       $('broadcast-confirm-image').removeAttribute('src');
+    });
+    $('add-group-btn').addEventListener('click', function () { openGroupDialog(null); });
+    $('group-form').addEventListener('submit', saveEmployeeGroup);
+    $('group-members').addEventListener('change', updateGroupMemberCount);
+    $('group-select-all').addEventListener('click', function () { setAllGroupMembers(true); });
+    $('group-clear-members').addEventListener('click', function () { setAllGroupMembers(false); });
+    $('groups-table').addEventListener('click', function (event) {
+      var editButton = event.target.closest('[data-edit-group]');
+      if (editButton) {
+        var groupToEdit = (state.employeeGroups || []).find(function (item) {
+          return String(item.id) === String(editButton.dataset.editGroup);
+        });
+        if (groupToEdit) openGroupDialog(groupToEdit);
+        return;
+      }
+      var removeButton = event.target.closest('[data-remove-group]');
+      if (removeButton) removeEmployeeGroup(removeButton.dataset.removeGroup);
     });
     $('sites-table').addEventListener('click', function (event) {
       var button = event.target.closest('[data-edit-site]');

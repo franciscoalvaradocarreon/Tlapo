@@ -17,6 +17,8 @@ const RLS_TABLES = [
   'channel_link_tokens',
   'channel_links',
   'company_channels',
+  'employee_group_members',
+  'employee_groups',
   'employees',
   'incident_types',
   'incidents',
@@ -336,6 +338,27 @@ CREATE TABLE IF NOT EXISTS shift_rotations (
   FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_shift_rotations_employee ON shift_rotations(company_id, employee_id, effective_from_month);
+
+CREATE TABLE IF NOT EXISTS employee_groups (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  UNIQUE (company_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_employee_groups_name ON employee_groups(company_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_employee_groups_company ON employee_groups(company_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS employee_group_members (
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  group_id BIGINT NOT NULL,
+  employee_id BIGINT NOT NULL,
+  PRIMARY KEY (group_id, employee_id),
+  FOREIGN KEY (company_id, group_id) REFERENCES employee_groups(company_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_employee_group_members_employee ON employee_group_members(company_id, employee_id);
 
 CREATE TABLE IF NOT EXISTS acceptances (
   id BIGSERIAL PRIMARY KEY,
