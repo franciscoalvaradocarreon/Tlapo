@@ -18,12 +18,15 @@ const RLS_TABLES = [
   'channel_links',
   'company_channels',
   'employees',
+  'incident_types',
+  'incidents',
   'integrity_heads',
   'platform_audit',
   'punch_regularizations',
   'punches',
   'sessions',
   'settings',
+  'workday_breaks',
   'sites',
   'telegram_links',
   'telegram_locations',
@@ -169,6 +172,8 @@ CREATE TABLE IF NOT EXISTS employees (
   role TEXT NOT NULL DEFAULT '',
   phone TEXT,
   pin_hash TEXT NOT NULL,
+  site_id BIGINT,
+  workday_policy TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at BIGINT NOT NULL,
   deactivated_at BIGINT,
@@ -177,6 +182,8 @@ CREATE TABLE IF NOT EXISTS employees (
   UNIQUE (company_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_employees_company ON employees(company_id);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS site_id BIGINT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS workday_policy TEXT;
 
 CREATE TABLE IF NOT EXISTS sites (
   id BIGSERIAL PRIMARY KEY,
@@ -187,10 +194,12 @@ CREATE TABLE IF NOT EXISTS sites (
   lon DOUBLE PRECISION NOT NULL,
   radius_m DOUBLE PRECISION NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
+  workday_policy TEXT,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS address TEXT;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS workday_policy TEXT;
 CREATE INDEX IF NOT EXISTS idx_sites_company ON sites(company_id);
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -248,6 +257,49 @@ CREATE TABLE IF NOT EXISTS punch_regularizations (
   FOREIGN KEY (company_id, admin_id) REFERENCES admins(company_id, id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_punch_regularizations_company ON punch_regularizations(company_id, regularized_at);
+
+CREATE TABLE IF NOT EXISTS workday_breaks (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  start_at BIGINT NOT NULL,
+  end_at BIGINT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'meal' CHECK (kind IN ('break', 'meal', 'rest')),
+  note TEXT,
+  created_by BIGINT,
+  created_at BIGINT NOT NULL,
+  CHECK (end_at > start_at),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_workday_breaks_employee_at ON workday_breaks(company_id, employee_id, start_at);
+
+CREATE TABLE IF NOT EXISTS incident_types (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at BIGINT NOT NULL,
+  UNIQUE (company_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incident_types_name ON incident_types(company_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS incidents (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  date_key TEXT NOT NULL,
+  type_id BIGINT NOT NULL,
+  reason TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  created_by BIGINT,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, type_id) REFERENCES incident_types(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_company_date ON incidents(company_id, date_key);
+CREATE INDEX IF NOT EXISTS idx_incidents_employee_date ON incidents(company_id, employee_id, date_key);
 
 CREATE TABLE IF NOT EXISTS acceptances (
   id BIGSERIAL PRIMARY KEY,

@@ -67,6 +67,16 @@ La hora de cada marca la asigna el servidor del sistema. No se requiere biometr�
 - Solo las personas administradoras activas de la empresa pueden capturar o regularizar estos registros. Empleados, kiosco y usuarios de otras empresas no tienen acceso a esas acciones; cada alta y regularización queda en la bitácora.
 - Los reportes y exportaciones muestran si una marca es alternativa y si está pendiente o regularizada. La aceptación semanal aplica una vez revisado el reporte.
 
+### 6.2 Jornada, descansos e incidencias
+
+- Antes de usar la clasificación, el área laboral revisa y aprueba la jornada ordinaria diaria y semanal, los días laborables, el horario de referencia, el límite de horas extraordinarias dobles y el umbral de aviso diario. Los valores predeterminados de Tlapo son editables y no constituyen asesoría legal.
+- Administración configura la jornada general de la empresa y, si corresponde, excepciones por centro de trabajo o por empleado en **Administración → Asistencia → Jornada**. Un empleado hereda la jornada de su centro asignado; si no tiene centro, la de la empresa.
+- Las pausas, comidas y descansos se capturan con fecha, inicio, fin y tipo en **Administración → Asistencia → Descanso**. Se restan del tiempo trabajado únicamente cuando se traslapan con una jornada cerrada; no se edita ni borra una marca original para descontarlos.
+- Las vacaciones, incapacidades, permisos, comisiones, faltas justificadas y demás tipos aprobados se registran en **Administración → Asistencia → Incidencia** con fecha, tipo, motivo y evidencia. Se puede crear un tipo nuevo desde el mismo formulario cuando el área lo autorice.
+- El sistema muestra horas ordinarias, extraordinarias dobles y triples como clasificación para revisión; no calcula montos de nómina. Las advertencias de exceso son señales para revisión, no una autorización para exceder la ley.
+- Cualquier cambio de jornada, descanso o incidencia queda en la bitácora y modifica el hash del reporte; si el reporte ya se aceptó, la persona debe revisarlo y aceptarlo nuevamente.
+- El procedimiento detallado y los límites de la configuración están en `docs/jornada.md`.
+
 ## 7. Protección de datos y conservación
 
 - Los datos se usan para el registro de jornada, control de asistencia, cálculo de horas y fines laborales relacionados, además de los previstos en el aviso de privacidad.

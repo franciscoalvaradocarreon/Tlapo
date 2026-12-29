@@ -11,6 +11,7 @@ const auth = require('./auth');
 const time = require('./time');
 const validators = require('./validators');
 const domain = require('./domain');
+const workday = require('./workday');
 const integrity = require('./integrity');
 const geo = require('./geo');
 const whatsapp = require('./whatsapp');
@@ -632,6 +633,7 @@ async function createApplication(options = {}) {
         lon: row.lon,
         radiusM: row.radius_m,
         active: !!row.active,
+        workdayPolicy: workday.parseStoredPolicy(row.workday_policy),
         createdAt: row.created_at,
         updatedAt: row.updated_at
       };
@@ -639,7 +641,7 @@ async function createApplication(options = {}) {
 
     async function adminEmployeeView(companyId, id) {
       const row = await db.prepare(
-          'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? AND e.id = ?'
+          'SELECT e.id, e.code, e.name, e.role, e.phone, e.site_id, e.workday_policy, e.active, e.created_at, e.deactivated_at, (SELECT name FROM sites s WHERE s.company_id = e.company_id AND s.id = e.site_id) AS site_name, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? AND e.id = ?'
       ).get(companyId, id);
       return domain.adminEmployee(row);
     }
@@ -669,6 +671,10 @@ async function createApplication(options = {}) {
 
     function sourceLabel(source) {
       return { kiosk: 'Kiosco', web: 'Web', whatsapp: 'WhatsApp', telegram: 'Telegram', admin: 'Administración' }[source] || source;
+    }
+
+    function breakKindLabel(kind) {
+      return { break: 'Pausa', meal: 'Comida', rest: 'Descanso' }[kind] || kind;
     }
 
     function csvField(value) {
@@ -1412,7 +1418,7 @@ async function createApplication(options = {}) {
       const company = req.company;
       await requireAdmin(req);
       const rows = await db.prepare(
-          'SELECT e.id, e.code, e.name, e.role, e.phone, e.active, e.created_at, e.deactivated_at, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? ORDER BY e.active DESC, LOWER(e.name) ASC, e.id ASC'
+          'SELECT e.id, e.code, e.name, e.role, e.phone, e.site_id, e.workday_policy, e.active, e.created_at, e.deactivated_at, (SELECT name FROM sites s WHERE s.company_id = e.company_id AND s.id = e.site_id) AS site_name, EXISTS(SELECT 1 FROM telegram_links t WHERE t.company_id = e.company_id AND t.employee_id = e.id) AS telegram_linked, EXISTS(SELECT 1 FROM channel_links l WHERE l.company_id = e.company_id AND l.employee_id = e.id AND l.active = 1) AS channel_linked FROM employees e WHERE e.company_id = ? ORDER BY e.active DESC, LOWER(e.name) ASC, e.id ASC'
       ).all(company.id);
       return { status: 200, body: { employees: rows.map(domain.adminEmployee) } };
     }
@@ -1593,6 +1599,317 @@ async function createApplication(options = {}) {
       return { status: 200, body: { requireLocation: body.requireLocation } };
     }
 
+    const DEFAULT_INCIDENT_TYPE_NAMES = ['Vacaciones', 'Incapacidad', 'Permiso', 'Comisión', 'Falta justificada'];
+
+    function incidentTypeView(row) {
+      return {
+        id: row.id,
+        name: row.name,
+        active: !!row.active,
+        createdAt: row.created_at
+      };
+    }
+
+    async function ensureIncidentTypes(companyId, at = currentMs()) {
+      const existing = await db.prepare('SELECT lower(name) AS name FROM incident_types WHERE company_id = ?').all(companyId);
+      const names = new Set(existing.map((row) => row.name));
+      for (const name of DEFAULT_INCIDENT_TYPE_NAMES) {
+        if (names.has(name.toLowerCase())) continue;
+        await db.prepare(
+          'INSERT INTO incident_types (company_id, name, active, created_at) VALUES (?,?,1,?) ON CONFLICT DO NOTHING'
+        ).run(companyId, name, at);
+      }
+    }
+
+    async function adminGetWorkdayConfig(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const raw = await domain.getSetting(db, company.id, 'workday_policy', null);
+      const resolved = workday.resolvePolicy({ company: raw });
+      return {
+        status: 200,
+        body: {
+          defaults: workday.DEFAULT_POLICY,
+          companyPolicy: workday.parseStoredPolicy(raw),
+          companyEffective: resolved.policy
+        }
+      };
+    }
+
+    async function adminUpdateWorkdayPolicy(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const scope = body.scope;
+      if (scope !== 'company' && scope !== 'site' && scope !== 'employee') {
+        throw new HttpError(400, 'invalid', 'El ámbito de la jornada debe ser empresa, centro o empleado');
+      }
+      if (!Object.prototype.hasOwnProperty.call(body, 'policy')) {
+        throw new HttpError(400, 'invalid', 'Falta la configuración de jornada');
+      }
+      let targetId = null;
+      let previousPolicy = null;
+      let targetRow = null;
+      if (scope === 'company') {
+        previousPolicy = workday.parseStoredPolicy(await domain.getSetting(db, company.id, 'workday_policy', null));
+      } else {
+        targetId = parseId(body.id);
+        if (!targetId) throw new HttpError(400, 'invalid', 'Id de destino inválido');
+        targetRow = scope === 'site'
+          ? await db.prepare('SELECT id, workday_policy FROM sites WHERE company_id = ? AND id = ?').get(company.id, targetId)
+          : await db.prepare('SELECT id, workday_policy FROM employees WHERE company_id = ? AND id = ?').get(company.id, targetId);
+        if (!targetRow) throw new HttpError(404, 'not_found', scope === 'site' ? 'Centro de trabajo no encontrado' : 'Empleado no encontrado');
+        previousPolicy = workday.parseStoredPolicy(targetRow.workday_policy);
+      }
+
+      let nextPolicy = null;
+      if (body.policy !== null) {
+        const normalized = workday.normalizePolicy(body.policy);
+        if (!normalized.ok) throw new HttpError(400, 'invalid', normalized.error);
+        nextPolicy = normalized.policy;
+      }
+      const serialized = nextPolicy ? JSON.stringify(nextPolicy) : null;
+
+      if (scope === 'company') {
+        if (serialized) await domain.setSetting(db, company.id, 'workday_policy', serialized);
+        else await db.prepare("DELETE FROM settings WHERE company_id = ? AND key = 'workday_policy'").run(company.id);
+      } else if (scope === 'site') {
+        await db.prepare('UPDATE sites SET workday_policy = ?, updated_at = ? WHERE company_id = ? AND id = ?')
+          .run(serialized, currentMs(), company.id, targetId);
+      } else {
+        await db.prepare('UPDATE employees SET workday_policy = ? WHERE company_id = ? AND id = ?')
+          .run(serialized, company.id, targetId);
+      }
+
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'workday.policy.updated',
+        entity: 'workday_policy',
+        entityId: scope + ':' + (targetId || 'company'),
+        details: { scope, targetId, policy: nextPolicy, previousPolicy },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true, scope, id: targetId, policy: nextPolicy } };
+    }
+
+    async function adminCreateBreak(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const employeeId = parseId(body.employeeId);
+      if (!employeeId) throw new HttpError(400, 'invalid', 'Selecciona un empleado');
+      const employee = await db.prepare('SELECT id, code, name FROM employees WHERE company_id = ? AND id = ?').get(company.id, employeeId);
+      if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+      const dateKeyValue = String(body.date || '');
+      if (!time.isValidDateKey(dateKeyValue)) throw new HttpError(400, 'invalid', 'La fecha del descanso no es válida');
+      let startAt = time.dateTimeToMs(dateKeyValue, String(body.startTime || ''), company.timezone);
+      let endAt = time.dateTimeToMs(dateKeyValue, String(body.endTime || ''), company.timezone);
+      if (startAt === null || endAt === null) throw new HttpError(400, 'invalid', 'Las horas del descanso no son válidas');
+      if (endAt === startAt) throw new HttpError(400, 'invalid', 'La hora de fin debe ser distinta a la de inicio');
+      if (endAt < startAt) {
+        endAt = time.dateTimeToMs(time.addDateKey(dateKeyValue, 1), String(body.endTime), company.timezone);
+      }
+      if (endAt === null || endAt <= startAt) throw new HttpError(400, 'invalid', 'La hora de fin debe ser posterior a la de inicio');
+      const kind = body.kind === undefined || body.kind === null || body.kind === '' ? 'meal' : body.kind;
+      if (kind !== 'break' && kind !== 'meal' && kind !== 'rest') {
+        throw new HttpError(400, 'invalid', 'El tipo de descanso no es válido');
+      }
+      let note = null;
+      if (body.note !== undefined && body.note !== null && body.note !== '') {
+        if (typeof body.note !== 'string') throw new HttpError(400, 'invalid', 'La nota del descanso debe ser texto');
+        note = body.note.replace(/\s+/g, ' ').trim();
+        if (note.length > 200) throw new HttpError(400, 'invalid', 'La nota del descanso excede 200 caracteres');
+        note = note || null;
+      }
+
+      const punches = await domain.activePunches(db, company.id, employeeId);
+      const pairs = domain.pairPunches(punches);
+      const nowMs = currentMs();
+      const overlaps = pairs.some((pair) => {
+        const pairEnd = pair.out ? pair.out.at : nowMs;
+        return startAt < pairEnd && endAt > pair.in.at;
+      });
+      if (!overlaps) {
+        throw new HttpError(400, 'invalid', 'El descanso debe estar dentro de una jornada registrada');
+      }
+
+      const insert = await db.prepare(
+        'INSERT INTO workday_breaks (company_id, employee_id, start_at, end_at, kind, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, employeeId, startAt, endAt, kind, note, adminCtx.admin.id, nowMs);
+      const row = await db.prepare('SELECT * FROM workday_breaks WHERE company_id = ? AND id = ?').get(company.id, insert.lastInsertRowid);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'break.created',
+        entity: 'break',
+        entityId: row.id,
+        details: {
+          employeeId,
+          employeeCode: employee.code,
+          dateKey: dateKeyValue,
+          startAt,
+          endAt,
+          minutes: Math.round((endAt - startAt) / 60000),
+          kind,
+          note
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 201, body: { break: domain.breakView(row, company.timezone) } };
+    }
+
+    async function adminDeleteBreak(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de descanso inválido');
+      const row = await db.prepare('SELECT * FROM workday_breaks WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Descanso no encontrado');
+      await db.prepare('DELETE FROM workday_breaks WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'break.deleted',
+        entity: 'break',
+        entityId: id,
+        details: {
+          employeeId: row.employee_id,
+          startAt: row.start_at,
+          endAt: row.end_at,
+          kind: row.kind,
+          note: row.note || null
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function adminIncidentTypes(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      await ensureIncidentTypes(company.id);
+      const rows = await db.prepare('SELECT * FROM incident_types WHERE company_id = ? AND active = 1 ORDER BY id ASC').all(company.id);
+      return { status: 200, body: { types: rows.map(incidentTypeView) } };
+    }
+
+    async function adminCreateIncident(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const employeeId = parseId(body.employeeId);
+      if (!employeeId) throw new HttpError(400, 'invalid', 'Selecciona un empleado');
+      const employee = await db.prepare('SELECT id, code, name FROM employees WHERE company_id = ? AND id = ?').get(company.id, employeeId);
+      if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+      const dateKeyValue = String(body.date || '');
+      if (!time.isValidDateKey(dateKeyValue)) throw new HttpError(400, 'invalid', 'La fecha de la incidencia no es válida');
+      const reason = textField(body.reason, 'El motivo', { min: 3, max: 300 });
+      const evidence = textField(body.evidence, 'La evidencia', { min: 3, max: 300 });
+      await ensureIncidentTypes(company.id);
+
+      let typeRow = null;
+      if (body.typeId !== undefined && body.typeId !== null && body.typeId !== '') {
+        const typeId = parseId(body.typeId);
+        if (!typeId) throw new HttpError(400, 'invalid', 'Tipo de incidencia inválido');
+        typeRow = await db.prepare('SELECT * FROM incident_types WHERE company_id = ? AND id = ?').get(company.id, typeId);
+        if (!typeRow) throw new HttpError(400, 'invalid', 'El tipo de incidencia no existe');
+      } else {
+        const typeName = textField(body.typeName, 'El tipo de incidencia', { min: 2, max: 80 });
+        typeRow = await db.prepare(
+          'SELECT * FROM incident_types WHERE company_id = ? AND lower(name) = lower(?)'
+        ).get(company.id, typeName);
+        if (!typeRow) {
+          const insertedType = await db.prepare(
+            'INSERT INTO incident_types (company_id, name, active, created_at) VALUES (?,?,1,?) RETURNING id'
+          ).run(company.id, typeName, currentMs());
+          typeRow = await db.prepare('SELECT * FROM incident_types WHERE company_id = ? AND id = ?').get(company.id, insertedType.lastInsertRowid);
+        }
+      }
+
+      const nowMs = currentMs();
+      const insert = await db.prepare(
+        'INSERT INTO incidents (company_id, employee_id, date_key, type_id, reason, evidence, created_by, created_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, employeeId, dateKeyValue, typeRow.id, reason, evidence, adminCtx.admin.id, nowMs);
+      const row = await db.prepare(`
+        SELECT i.*, t.name AS type_name, a.username AS created_by_username
+        FROM incidents i
+        JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
+        LEFT JOIN admins a ON a.id = i.created_by AND a.company_id = i.company_id
+        WHERE i.company_id = ? AND i.id = ?
+      `).get(company.id, insert.lastInsertRowid);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'incident.created',
+        entity: 'incident',
+        entityId: row.id,
+        details: {
+          employeeId,
+          employeeCode: employee.code,
+          dateKey: dateKeyValue,
+          typeId: row.type_id,
+          typeName: row.type_name,
+          reason,
+          evidence
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 201, body: { incident: domain.incidentView(row) } };
+    }
+
+    async function adminDeleteIncident(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de incidencia inválido');
+      const row = await db.prepare(`
+        SELECT i.*, t.name AS type_name
+        FROM incidents i
+        JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
+        WHERE i.company_id = ? AND i.id = ?
+      `).get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Incidencia no encontrada');
+      await db.prepare('DELETE FROM incidents WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'incident.deleted',
+        entity: 'incident',
+        entityId: id,
+        details: {
+          employeeId: row.employee_id,
+          dateKey: row.date_key,
+          typeId: row.type_id,
+          typeName: row.type_name,
+          reason: row.reason,
+          evidence: row.evidence
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function employeeSiteId(value, companyId) {
+      if (value === null || value === undefined || value === '') return null;
+      const id = parseId(value);
+      if (!id) throw new HttpError(400, 'invalid', 'El centro de trabajo no es válido');
+      const site = await db.prepare('SELECT id FROM sites WHERE company_id = ? AND id = ?').get(companyId, id);
+      if (!site) throw new HttpError(400, 'invalid', 'El centro de trabajo no pertenece a la empresa');
+      return id;
+    }
+
     async function adminCreateEmployee(req, body) {
       const company = req.company;
       const adminCtx = await requireAdmin(req);
@@ -1603,6 +1920,7 @@ async function createApplication(options = {}) {
       const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
       if (!validators.isValidPin(pin)) throw new HttpError(400, 'invalid', 'El PIN debe tener de 4 a 8 dígitos');
       const phone = optionalPhone(body.phone, null, company.country);
+      const siteId = await employeeSiteId(body.siteId, company.id);
 
       if (await db.prepare('SELECT id FROM employees WHERE company_id = ? AND code = ?').get(company.id, code)) {
         throw new HttpError(409, 'duplicate_code', 'Ya existe un empleado con ese código');
@@ -1613,8 +1931,8 @@ async function createApplication(options = {}) {
 
       const nowMs = currentMs();
       const insert = await db.prepare(
-        'INSERT INTO employees (company_id, code, name, role, phone, pin_hash, active, created_at) VALUES (?,?,?,?,?,?,1,?) RETURNING id'
-      ).run(company.id, code, name, role, phone, auth.hashSecret(pin), nowMs);
+        'INSERT INTO employees (company_id, code, name, role, phone, site_id, pin_hash, active, created_at) VALUES (?,?,?,?,?,?,?,1,?) RETURNING id'
+      ).run(company.id, code, name, role, phone, siteId, auth.hashSecret(pin), nowMs);
       const id = insert.lastInsertRowid;
       await domain.writeAudit(db, {
         companyId: company.id,
@@ -1624,7 +1942,7 @@ async function createApplication(options = {}) {
         action: 'employee.created',
         entity: 'employee',
         entityId: id,
-        details: { code, name, role, hasPhone: !!phone },
+        details: { code, name, role, siteId, hasPhone: !!phone },
         ip: clientIp(req),
         at: nowMs
       });
@@ -1664,6 +1982,11 @@ async function createApplication(options = {}) {
         }
         previousValues.phone = row.phone || '';
         updates.push('phone = ?'); paramsList.push(phone); auditChanges.phone = phone || '';
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'siteId')) {
+        const siteId = await employeeSiteId(body.siteId, company.id);
+        previousValues.siteId = row.site_id || null;
+        updates.push('site_id = ?'); paramsList.push(siteId); auditChanges.siteId = siteId;
       }
       if (Object.prototype.hasOwnProperty.call(body, 'pin')) {
         const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
@@ -2235,7 +2558,8 @@ async function createApplication(options = {}) {
       const weekParam = url.searchParams.get('week');
       const weekStart = weekParam ? time.normalizeWeekStart(weekParam) : time.weekStartKey(nowMs, company.timezone);
       if (!weekStart) throw new HttpError(400, 'bad_week', 'La semana no es válida');
-      const type = url.searchParams.get('type') === 'summary' ? 'summary' : 'punches';
+      const requestedType = url.searchParams.get('type');
+      const type = ['summary', 'punches', 'breaks', 'incidents'].includes(requestedType) ? requestedType : 'punches';
       let employeeFilter = null;
       const empParam = url.searchParams.get('employeeId');
       if (empParam) {
@@ -2277,10 +2601,24 @@ async function createApplication(options = {}) {
           unknownByEmployee.set(p.employeeId, (unknownByEmployee.get(p.employeeId) || 0) + 1);
         }
       }
+      const pairByPunchId = new Map();
+      for (const report of data.employees) {
+        for (const pair of report.pairs) {
+          if (pair.inId) pairByPunchId.set(pair.inId, pair);
+          if (pair.outId) pairByPunchId.set(pair.outId, pair);
+        }
+      }
+      const incidentsByEmployeeDate = new Map();
+      for (const incident of data.incidents) {
+        const key = incident.employeeId + '|' + incident.dateKey;
+        const names = incidentsByEmployeeDate.get(key) || [];
+        names.push(incident.typeName);
+        incidentsByEmployeeDate.set(key, names);
+      }
 
       if (type === 'summary') {
-        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo', 'Registros alternativos', 'Alternativos pendientes', 'Alternativos regularizados'].join(';'));
-        const reports = data.employees.filter((r) => r.pairs.length > 0 && (!employeeFilter || r.employee.id === employeeFilter));
+        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo', 'Registros alternativos', 'Alternativos pendientes', 'Alternativos regularizados', 'Horas ordinarias', 'Horas extraordinarias', 'Extra dobles', 'Extra triples', 'Descanso (h)', 'Incidencias', 'Días no laborables'].join(';'));
+        const reports = data.employees.filter((r) => (r.pairs.length > 0 || r.incidents.length > 0) && (!employeeFilter || r.employee.id === employeeFilter));
         for (const report of reports) {
           const acc = report.acceptance;
           const alt = alternativeByEmployee.get(report.employee.id) || { total: 0, pending: 0, regularized: 0 };
@@ -2305,14 +2643,23 @@ async function createApplication(options = {}) {
             Array.from(sitesByEmployee.get(report.employee.id) || []).sort().join(' | '),
             String(alt.total),
             String(alt.pending),
-            String(alt.regularized)
+            String(alt.regularized),
+            (report.summary.ordinaryMs / 3600000).toFixed(2),
+            (report.summary.overtimeMs / 3600000).toFixed(2),
+            (report.summary.overtimeDoubleMs / 3600000).toFixed(2),
+            (report.summary.overtimeTripleMs / 3600000).toFixed(2),
+            (report.summary.breakMs / 3600000).toFixed(2),
+            String(report.incidents.length),
+            String(new Set(report.pairs.filter((pair) => pair.scheduledDay === false).map((pair) => pair.dateKey)).size)
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_resumen_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
-      } else {
-        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro', 'Registro alternativo', 'Estado de regularización', 'Evidencia', 'Responsable de la captura', 'Regularizado por', 'Fecha de regularización', 'Nota de regularización'].join(';'));
+      } else if (type === 'punches') {
+        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro', 'Registro alternativo', 'Estado de regularización', 'Evidencia', 'Responsable de la captura', 'Regularizado por', 'Fecha de regularización', 'Nota de regularización', 'Jornada laborable', 'Ordinarias (h)', 'Extra dobles (h)', 'Extra triples (h)', 'Descanso (min)', 'Incidencia(s)'].join(';'));
         const punches = data.punches.filter((p) => !employeeFilter || p.employeeId === employeeFilter);
         for (const p of punches) {
+          const pairForPunch = pairByPunchId.get(p.id) || null;
+          const incidentsForPunch = incidentsByEmployeeDate.get(p.employeeId + '|' + p.dateKey) || [];
           lines.push([
             p.dateKey,
             p.time,
@@ -2341,10 +2688,51 @@ async function createApplication(options = {}) {
             p.alternativeResponsible || '',
             p.regularizedBy || '',
             p.regularizedAt ? time.isoLocal(p.regularizedAt, company.timezone) : '',
-            p.regularizationNote || ''
+            p.regularizationNote || '',
+            pairForPunch ? (pairForPunch.scheduledDay ? 'Sí' : 'No') : '',
+            pairForPunch && !pairForPunch.open ? (pairForPunch.ordinaryMs / 3600000).toFixed(2) : '',
+            pairForPunch && !pairForPunch.open ? (pairForPunch.overtimeDoubleMs / 3600000).toFixed(2) : '',
+            pairForPunch && !pairForPunch.open ? (pairForPunch.overtimeTripleMs / 3600000).toFixed(2) : '',
+            pairForPunch ? String(Math.round(pairForPunch.breakMs / 60000)) : '',
+            incidentsForPunch.join(' | ')
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_marcas_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
+      } else if (type === 'breaks') {
+        lines.push(['Fecha', 'Inicio', 'Fin', 'Fecha fin', 'Código', 'Empleado', 'Tipo', 'Minutos', 'Nota', 'ID'].join(';'));
+        const breaks = data.breaks.filter((item) => !employeeFilter || item.employeeId === employeeFilter);
+        for (const item of breaks) {
+          lines.push([
+            item.dateKey,
+            item.startTime,
+            item.endTime,
+            item.endDateKey,
+            item.employeeCode,
+            item.employeeName,
+            breakKindLabel(item.kind),
+            String(item.minutes),
+            item.note || '',
+            String(item.id)
+          ].map(csvField).join(';'));
+        }
+        filename = 'tlapo_descansos_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
+      } else if (type === 'incidents') {
+        lines.push(['Fecha', 'Código', 'Empleado', 'Tipo', 'Motivo', 'Evidencia', 'Registrado por', 'Registrado', 'ID'].join(';'));
+        const incidents = data.incidents.filter((item) => !employeeFilter || item.employeeId === employeeFilter);
+        for (const item of incidents) {
+          lines.push([
+            item.dateKey,
+            item.employeeCode,
+            item.employeeName,
+            item.typeName,
+            item.reason,
+            item.evidence,
+            item.createdByUsername || '',
+            item.createdAt ? time.isoLocal(item.createdAt, company.timezone) : '',
+            String(item.id)
+          ].map(csvField).join(';'));
+        }
+        filename = 'tlapo_incidencias_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
       }
 
       const csv = '\uFEFF' + lines.join('\r\n');
@@ -3737,6 +4125,13 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/admin/sites'), scope: 'tenant', handler: async (ctx) => adminCreateSite(ctx.req, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/sites/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateSite(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/settings'), scope: 'tenant', handler: async (ctx) => adminUpdateSettings(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/workday-policy'), scope: 'tenant', handler: async (ctx) => adminGetWorkdayConfig(ctx.req) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/workday-policy'), scope: 'tenant', handler: async (ctx) => adminUpdateWorkdayPolicy(ctx.req, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/breaks'), scope: 'tenant', handler: async (ctx) => adminCreateBreak(ctx.req, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/breaks/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteBreak(ctx.req, ctx.params) },
+      { method: 'GET', pattern: compilePattern('/api/admin/incident-types'), scope: 'tenant', handler: async (ctx) => adminIncidentTypes(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/incidents'), scope: 'tenant', handler: async (ctx) => adminCreateIncident(ctx.req, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/incidents/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteIncident(ctx.req, ctx.params) },
       { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req) },

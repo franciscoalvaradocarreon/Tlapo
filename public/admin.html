@@ -127,6 +127,9 @@
               <p class="page-sub">Registro semanal de checados</p>
             </div>
             <div class="page-actions">
+              <button class="btn" id="workday-btn" type="button">Jornada</button>
+              <button class="btn" id="add-break-btn" type="button">Descanso</button>
+              <button class="btn" id="add-incident-btn" type="button">Incidencia</button>
               <button class="btn btn-primary" id="add-punch-btn" type="button">Agregar registro</button>
             </div>
           </header>
@@ -155,7 +158,7 @@
             <article class="stat stat-main">
               <p class="stat-label">Horas de la semana</p>
               <p class="stat-value" id="stat-total">0 h</p>
-              <p class="stat-caption">Solo jornadas cerradas</p>
+              <p class="stat-caption" id="stat-total-caption">Solo jornadas cerradas</p>
             </article>
             <article class="stat">
               <p class="stat-label">Jornadas abiertas</p>
@@ -198,9 +201,13 @@
                 <div class="segmented" role="tablist" aria-label="Tipo de registro">
                   <button type="button" data-tab="pairs" class="is-active" role="tab" aria-selected="true">Jornadas</button>
                   <button type="button" data-tab="punches" role="tab" aria-selected="false">Marcas</button>
+                  <button type="button" data-tab="breaks" role="tab" aria-selected="false">Descansos</button>
+                  <button type="button" data-tab="incidents" role="tab" aria-selected="false">Incidencias</button>
                 </div>
                 <a class="btn btn-sm" id="export-punches" href="#">Detalle CSV</a>
                 <a class="btn btn-sm" id="export-summary" href="#">Resumen CSV</a>
+                <a class="btn btn-sm" id="export-breaks" href="#">Descansos CSV</a>
+                <a class="btn btn-sm" id="export-incidents" href="#">Incidencias CSV</a>
               </div>
             </header>
             <div class="table-wrap" id="records-table"></div>
@@ -534,6 +541,160 @@
     </form>
   </dialog>
 
+  <dialog class="modal" id="workday-dialog" aria-labelledby="workday-dialog-title">
+    <form id="workday-form" novalidate>
+      <div class="modal-head">
+        <h2 id="workday-dialog-title">Configurar jornada</h2>
+        <p>Define horas ordinarias, límites de horas extraordinarias y el horario de referencia.</p>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="workday-scope">
+          <span class="field-label">Ámbito</span>
+          <select class="select" id="workday-scope"></select>
+          <span class="field-hint" id="workday-scope-hint"></span>
+        </label>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="workday-daily-hours">
+            <span class="field-label">Horas ordinarias por día</span>
+            <input class="input" id="workday-daily-hours" type="number" min="0.25" max="24" step="0.25" required>
+          </label>
+          <label class="field" for="workday-weekly-hours">
+            <span class="field-label">Horas ordinarias por semana</span>
+            <input class="input" id="workday-weekly-hours" type="number" min="0.25" max="168" step="0.25" required>
+          </label>
+          <label class="field" for="workday-double-hours">
+            <span class="field-label">Horas extra con pago doble por semana</span>
+            <input class="input" id="workday-double-hours" type="number" min="0" max="168" step="0.25" required>
+          </label>
+          <label class="field" for="workday-warning-hours">
+            <span class="field-label">Aviso de horas extra diarias</span>
+            <input class="input" id="workday-warning-hours" type="number" min="0" max="24" step="0.25" required>
+          </label>
+        </div>
+        <div class="field">
+          <span class="field-label">Días laborables</span>
+          <div class="workday-days">
+            <label class="checkbox-line" for="workday-day-1"><input type="checkbox" id="workday-day-1"><span>Lun</span></label>
+            <label class="checkbox-line" for="workday-day-2"><input type="checkbox" id="workday-day-2"><span>Mar</span></label>
+            <label class="checkbox-line" for="workday-day-3"><input type="checkbox" id="workday-day-3"><span>Mié</span></label>
+            <label class="checkbox-line" for="workday-day-4"><input type="checkbox" id="workday-day-4"><span>Jue</span></label>
+            <label class="checkbox-line" for="workday-day-5"><input type="checkbox" id="workday-day-5"><span>Vie</span></label>
+            <label class="checkbox-line" for="workday-day-6"><input type="checkbox" id="workday-day-6"><span>Sáb</span></label>
+            <label class="checkbox-line" for="workday-day-7"><input type="checkbox" id="workday-day-7"><span>Dom</span></label>
+          </div>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="workday-start">
+            <span class="field-label">Inicio de horario de referencia</span>
+            <input class="input" id="workday-start" type="time" required>
+          </label>
+          <label class="field" for="workday-end">
+            <span class="field-label">Fin de horario de referencia</span>
+            <input class="input" id="workday-end" type="time" required>
+          </label>
+        </div>
+        <p class="field-hint">Los descansos capturados se restan antes de clasificar el tiempo. Las horas extra se muestran como dobles hasta el límite semanal configurado y triples en el exceso; el aviso diario señala posibles excesos. Confirma estos topes con tu asesor laboral antes de usarlos en producción.</p>
+        <div class="modal-inline-actions">
+          <button class="btn btn-sm" id="workday-clear" type="button">Quitar configuración propia</button>
+        </div>
+        <p class="form-error" id="workday-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="workday-save" type="submit">Guardar jornada</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="break-dialog" aria-labelledby="break-dialog-title">
+    <form id="break-form" novalidate>
+      <div class="modal-head">
+        <h2 id="break-dialog-title">Agregar descanso</h2>
+        <p>La pausa, comida o descanso se resta del tiempo trabajado y no modifica las marcas originales.</p>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="break-employee">
+            <span class="field-label">Empleado</span>
+            <select class="select" id="break-employee"></select>
+          </label>
+          <label class="field" for="break-date">
+            <span class="field-label">Fecha</span>
+            <input class="input" id="break-date" type="date" required>
+          </label>
+          <label class="field" for="break-start">
+            <span class="field-label">Inicio</span>
+            <input class="input" id="break-start" type="time" required>
+          </label>
+          <label class="field" for="break-end">
+            <span class="field-label">Fin</span>
+            <input class="input" id="break-end" type="time" required>
+          </label>
+          <label class="field" for="break-kind">
+            <span class="field-label">Tipo</span>
+            <select class="select" id="break-kind">
+              <option value="meal">Comida</option>
+              <option value="break">Pausa</option>
+              <option value="rest">Descanso</option>
+            </select>
+          </label>
+        </div>
+        <label class="field" for="break-note">
+          <span class="field-label">Nota (opcional)</span>
+          <input class="input" id="break-note" maxlength="200" autocomplete="off" placeholder="Ej. Comida en el centro">
+        </label>
+        <p class="field-hint">Debe quedar dentro de una jornada registrada. Si termina al día siguiente, captura una hora de fin menor que la de inicio.</p>
+        <p class="form-error" id="break-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="break-save" type="submit">Agregar descanso</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="incident-dialog" aria-labelledby="incident-dialog-title">
+    <form id="incident-form" novalidate>
+      <div class="modal-head">
+        <h2 id="incident-dialog-title">Agregar incidencia</h2>
+        <p>Registra una ausencia o incidencia con su motivo y evidencia; no se alteran las marcas.</p>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="incident-employee">
+            <span class="field-label">Empleado</span>
+            <select class="select" id="incident-employee"></select>
+          </label>
+          <label class="field" for="incident-date">
+            <span class="field-label">Fecha</span>
+            <input class="input" id="incident-date" type="date" required>
+          </label>
+        </div>
+        <label class="field" for="incident-type">
+          <span class="field-label">Tipo de incidencia</span>
+          <select class="select" id="incident-type"></select>
+        </label>
+        <label class="field" for="incident-type-name" id="incident-type-name-field" hidden>
+          <span class="field-label">Nombre del nuevo tipo</span>
+          <input class="input" id="incident-type-name" maxlength="80" autocomplete="off" placeholder="Ej. Permiso especial">
+        </label>
+        <label class="field" for="incident-reason">
+          <span class="field-label">Motivo</span>
+          <textarea class="textarea" id="incident-reason" maxlength="300" placeholder="Ej. Cita médica" required></textarea>
+        </label>
+        <label class="field" for="incident-evidence">
+          <span class="field-label">Evidencia</span>
+          <textarea class="textarea" id="incident-evidence" maxlength="300" placeholder="Ej. Justificante, folio o correo" required></textarea>
+        </label>
+        <p class="form-error" id="incident-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="incident-save" type="submit">Agregar incidencia</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="modal" id="employee-dialog" aria-labelledby="employee-dialog-title">
     <form id="employee-form" novalidate>
       <div class="modal-head">
@@ -566,6 +727,13 @@
             <input class="input" id="emp-phone" inputmode="tel" maxlength="20" placeholder="10 dígitos" autocomplete="off">
           </label>
         </div>
+        <label class="field" for="emp-site">
+          <span class="field-label">Centro de trabajo (opcional)</span>
+          <select class="select" id="emp-site">
+            <option value="">Sin centro asignado</option>
+          </select>
+          <span class="field-hint">Se usa para aplicar la jornada configurada para ese centro.</span>
+        </label>
         <p class="field-hint">Código: 1 a 8 dígitos. PIN: 4 a 8 dígitos. Al editar, deja el PIN vacío para conservar el actual. El teléfono se usa para reconocer al empleado cuando escribe por WhatsApp o para vincularlo al bot de Telegram cuando comparte su número.</p>
         <label class="field checkbox-field" for="emp-active" id="emp-active-field" hidden>
           <span class="field-label">Estado</span>

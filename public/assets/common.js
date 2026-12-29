@@ -51,7 +51,8 @@
   var api = {
     get: function (path) { return request(path); },
     post: function (path, body) { return request(path, { method: 'POST', body: body }); },
-    patch: function (path, body) { return request(path, { method: 'PATCH', body: body }); }
+    patch: function (path, body) { return request(path, { method: 'PATCH', body: body }); },
+    del: function (path) { return request(path, { method: 'DELETE' }); }
   };
 
   var DAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];

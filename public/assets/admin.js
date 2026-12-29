@@ -14,7 +14,10 @@
     employees: [],
     employeesLoaded: false,
     sites: [],
+    sitesLoaded: false,
     requireLocation: false,
+    workdayConfig: null,
+    incidentTypes: null,
     channels: null,
     channelBusy: false,
     telegramAudience: null,
@@ -49,6 +52,11 @@
     'site.created': 'Ubicación creada',
     'site.updated': 'Ubicación actualizada',
     'settings.updated': 'Preferencia actualizada',
+    'workday.policy.updated': 'Jornada actualizada',
+    'break.created': 'Descanso agregado',
+    'break.deleted': 'Descanso eliminado',
+    'incident.created': 'Incidencia agregada',
+    'incident.deleted': 'Incidencia eliminada',
     'channel.updated': 'Canal de mensajería actualizado',
     'telegram.broadcast': 'Comunicado enviado por Telegram',
     'telegram.linked': 'Chat de Telegram vinculado',
@@ -147,6 +155,24 @@
     });
   }
 
+  function filteredBreaks() {
+    if (!state.weekData) return [];
+    return (state.weekData.breaks || []).filter(function (item) {
+      return state.filter === 'all' || String(item.employeeId) === String(state.filter);
+    });
+  }
+
+  function filteredIncidents() {
+    if (!state.weekData) return [];
+    return (state.weekData.incidents || []).filter(function (item) {
+      return state.filter === 'all' || String(item.employeeId) === String(state.filter);
+    });
+  }
+
+  function breakKindLabel(kind) {
+    return { break: 'Pausa', meal: 'Comida', rest: 'Descanso' }[kind] || kind || '';
+  }
+
   function scopeName() {
     if (state.filter === 'all') return 'Equipo completo';
     var report = state.weekData ? state.weekData.employees.find(function (r) {
@@ -170,7 +196,10 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    if (target === 'empleados') loadEmployees();
+    if (target === 'empleados') {
+      loadEmployees();
+      if (!state.sitesLoaded) loadSites();
+    }
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
     else if (target === 'comunicados') loadTelegramAudience();
@@ -232,6 +261,9 @@
     $('chart-sub').textContent = scopeName() + ' · ' + weekLabel;
 
     var totalMs = 0;
+    var ordinaryMs = 0;
+    var overtimeMs = 0;
+    var breakMs = 0;
     var openCount = 0;
     var withData = 0;
     var accepted = 0;
@@ -239,6 +271,11 @@
       report.pairs.forEach(function (pair) {
         if (!pair.open) totalMs += pair.totalMs;
       });
+      if (report.summary) {
+        ordinaryMs += report.summary.ordinaryMs;
+        overtimeMs += report.summary.overtimeMs;
+        breakMs += report.summary.breakMs;
+      }
       if (report.open) openCount += 1;
       if (report.pairs.length > 0) {
         withData += 1;
@@ -254,6 +291,10 @@
     });
 
     $('stat-total').textContent = RC.time.formatHours(totalMs);
+    $('stat-total-caption').textContent = ordinaryMs || overtimeMs || breakMs
+      ? RC.time.formatHours(ordinaryMs) + ' ordinarias · ' + RC.time.formatHours(overtimeMs) +
+        ' extra · ' + RC.time.formatHours(breakMs) + ' descanso'
+      : 'Solo jornadas cerradas';
     $('stat-open').textContent = String(openCount);
     $('stat-accepted').textContent = String(accepted);
     $('stat-accepted-caption').textContent = 'De ' + withData + ' con datos';
@@ -321,12 +362,73 @@
     var wrap = $('records-table');
     var reports = filteredReports();
     var punches = filteredPunches();
+    var breaks = filteredBreaks();
+    var incidents = filteredIncidents();
     var tabButtons = document.querySelectorAll('[data-tab]');
     tabButtons.forEach(function (button) {
       var active = button.dataset.tab === state.tab;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+
+    if (state.tab === 'breaks') {
+      $('records-sub').textContent = 'Descansos y comidas que se restan del tiempo trabajado';
+      if (!breaks.length) {
+        wrap.innerHTML = '<p class="empty">No hay descansos en esta semana</p>';
+        return;
+      }
+      wrap.innerHTML = '<table class="data-table">' +
+        '<thead><tr>' +
+          '<th scope="col">Día</th><th scope="col">Empleado</th><th scope="col">Inicio</th><th scope="col">Fin</th>' +
+          '<th scope="col">Tipo</th><th scope="col" class="num">Duración</th><th scope="col">Nota</th><th scope="col">Acción</th>' +
+        '</tr></thead><tbody>' +
+        breaks.map(function (item) {
+          var endLabel = item.endDateKey && item.endDateKey !== item.dateKey
+            ? item.endTime + '<span class="cell-sub">' + escapeHtml(item.endDateKey) + '</span>'
+            : item.endTime;
+          return '<tr>' +
+            '<td class="tbl-date">' + RC.time.keyLabel(item.dateKey) + '</td>' +
+            '<td class="tbl-employee">' + escapeHtml(item.employeeName) +
+              '<span class="cell-sub">' + escapeHtml(item.employeeCode) + '</span></td>' +
+            '<td class="tbl-time">' + escapeHtml(item.startTime) + '</td>' +
+            '<td class="tbl-time">' + endLabel + '</td>' +
+            '<td>' + escapeHtml(breakKindLabel(item.kind)) + '</td>' +
+            '<td class="num">' + item.minutes + ' min</td>' +
+            '<td>' + (item.note ? escapeHtml(item.note) : '<span class="muted">—</span>') + '</td>' +
+            '<td><button class="row-action" type="button" data-remove-break="' + item.id + '">Quitar</button></td>' +
+            '</tr>';
+        }).join('') +
+        '</tbody></table>';
+      return;
+    }
+
+    if (state.tab === 'incidents') {
+      $('records-sub').textContent = 'Incidencias y justificantes de la semana';
+      if (!incidents.length) {
+        wrap.innerHTML = '<p class="empty">No hay incidencias en esta semana</p>';
+        return;
+      }
+      wrap.innerHTML = '<table class="data-table">' +
+        '<thead><tr>' +
+          '<th scope="col">Día</th><th scope="col">Empleado</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
+          '<th scope="col">Evidencia</th><th scope="col">Registró</th><th scope="col">Acción</th>' +
+        '</tr></thead><tbody>' +
+        incidents.map(function (item) {
+          return '<tr>' +
+            '<td class="tbl-date">' + RC.time.keyLabel(item.dateKey) + '</td>' +
+            '<td class="tbl-employee">' + escapeHtml(item.employeeName) +
+              '<span class="cell-sub">' + escapeHtml(item.employeeCode) + '</span></td>' +
+            '<td><span class="status pending">' + escapeHtml(item.typeName) + '</span></td>' +
+            '<td>' + escapeHtml(item.reason) + '</td>' +
+            '<td>' + escapeHtml(item.evidence) + '</td>' +
+            '<td>' + escapeHtml(item.createdByUsername || '—') +
+              (item.createdAt ? '<span class="cell-sub">' + escapeHtml(RC.time.dateTimeLabel(item.createdAt, state.tz)) + '</span>' : '') + '</td>' +
+            '<td><button class="row-action" type="button" data-remove-incident="' + item.id + '">Quitar</button></td>' +
+            '</tr>';
+        }).join('') +
+        '</tbody></table>';
+      return;
+    }
 
     if (state.tab === 'pairs') {
       $('records-sub').textContent = 'Jornadas iniciadas en la semana';
@@ -364,6 +466,16 @@
         var outTimeHtml = pair.open ? 'En curso' : pair.outTime + (pair.outAlternative
           ? '<span class="cell-sub">Alternativo ' + (pair.outAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
           : '');
+        var breakLabel = pair.open ? '—' : (pair.breakMs > 0 ? Math.round(pair.breakMs / 60000) + ' min' : '—');
+        var ordinaryLabel = pair.open ? '—' : RC.time.formatHours(pair.ordinaryMs || 0);
+        var overtimeLabel = '—';
+        if (!pair.open && pair.overtimeMs > 0) {
+          var extraParts = [];
+          if (pair.overtimeDoubleMs > 0) extraParts.push('Doble ' + RC.time.formatHours(pair.overtimeDoubleMs));
+          if (pair.overtimeTripleMs > 0) extraParts.push('Triple ' + RC.time.formatHours(pair.overtimeTripleMs));
+          overtimeLabel = RC.time.formatHours(pair.overtimeMs) +
+            '<span class="cell-sub">' + extraParts.join(' · ') + '</span>';
+        }
         return '<tr>' +
           '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
           '<td class="tbl-employee">' + escapeHtml(row.report.employee.name) +
@@ -371,10 +483,24 @@
           '<td class="tbl-time">' + inTimeHtml + '</td>' +
           '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
           '<td class="num tbl-hours">' + (pair.open ? '—' : RC.time.formatHours(pair.totalMs)) + '</td>' +
+          '<td class="num">' + breakLabel + '</td>' +
+          '<td class="num">' + ordinaryLabel + '</td>' +
+          '<td class="num">' + overtimeLabel + '</td>' +
           '<td><span class="loc ' + locClass + '">' + escapeHtml(locText) + '</span></td>' +
           '<td><span class="status ' + row.accState.cls + '"' + accTitle + '>' + row.accState.label + '</span></td>' +
           '</tr>';
       }).join('');
+      var advisories = [];
+      reports.forEach(function (report) {
+        (report.warnings || []).forEach(function (warning) {
+          advisories.push(report.employee.name + ': ' + warning.message);
+        });
+      });
+      var advisoryHtml = advisories.length
+        ? '<div class="notice report-advisories"><strong>Advertencias de jornada</strong><ul>' +
+          advisories.map(function (text) { return '<li>' + escapeHtml(text) + '</li>'; }).join('') +
+          '</ul></div>'
+        : '';
       wrap.innerHTML = '<table class="data-table">' +
         '<thead><tr>' +
           '<th scope="col">Día</th>' +
@@ -382,9 +508,12 @@
           '<th scope="col">Entrada</th>' +
           '<th scope="col">Salida</th>' +
           '<th scope="col" class="num">Horas</th>' +
+          '<th scope="col" class="num">Descanso</th>' +
+          '<th scope="col" class="num">Ordinarias</th>' +
+          '<th scope="col" class="num">Extra</th>' +
           '<th scope="col">Ubicación</th>' +
           '<th scope="col">Aceptación</th>' +
-        '</tr></thead><tbody>' + body + '</tbody></table>';
+        '</tr></thead><tbody>' + body + '</tbody></table>' + advisoryHtml;
       return;
     }
 
@@ -465,6 +594,8 @@
     var employee = state.filter === 'all' ? '' : '&employeeId=' + encodeURIComponent(state.filter);
     $('export-punches').href = base + 'punches' + employee;
     $('export-summary').href = base + 'summary' + employee;
+    $('export-breaks').href = base + 'breaks' + employee;
+    $('export-incidents').href = base + 'incidents' + employee;
   }
 
   /* ---------- employees ---------- */
@@ -505,7 +636,8 @@
       return '<tr>' +
         '<td class="tbl-date">' + escapeHtml(emp.code) + '</td>' +
         '<td class="tbl-employee">' + escapeHtml(emp.name) + '</td>' +
-        '<td>' + (emp.role ? escapeHtml(emp.role) : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + (emp.role ? escapeHtml(emp.role) : '<span class="muted">—</span>') +
+          (emp.siteName ? '<span class="cell-sub">' + escapeHtml(emp.siteName) + '</span>' : '') + '</td>' +
         '<td>' + phone + '</td>' +
         '<td><span class="status ' + (emp.active ? 'ok' : 'pending') + '">' + (emp.active ? 'Activo' : 'Inactivo') + '</span></td>' +
         '<td>' + actions + '</td>' +
@@ -522,7 +654,19 @@
       '</tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
-  function openEmployeeDialog(employee) {
+  function renderEmployeeSiteOptions(selectedId) {
+    var select = $('emp-site');
+    var options = ['<option value="">Sin centro asignado</option>'];
+    (state.sites || []).forEach(function (site) {
+      options.push('<option value="' + site.id + '">' + escapeHtml(site.name) +
+        (site.active ? '' : ' (inactivo)') + '</option>');
+    });
+    select.innerHTML = options.join('');
+    select.value = selectedId ? String(selectedId) : '';
+  }
+
+  async function openEmployeeDialog(employee) {
+    if (!state.sitesLoaded) await loadSites();
     var editing = !!employee;
     $('employee-dialog-title').textContent = editing ? 'Editar empleado' : 'Nuevo empleado';
     $('employee-dialog-sub').textContent = editing
@@ -534,6 +678,7 @@
     $('emp-name').value = editing ? employee.name : '';
     $('emp-role').value = editing ? employee.role : '';
     $('emp-phone').value = editing ? employee.phone : '';
+    renderEmployeeSiteOptions(editing ? (employee.siteId || '') : '');
     $('emp-pin').value = '';
     $('emp-pin').placeholder = editing ? 'Dejar vacío para conservar' : '4 a 8 dígitos';
     $('emp-active-field').hidden = !editing;
@@ -560,7 +705,12 @@
     if (!editing && !/^\d{4,8}$/.test(pin)) return setError('emp-error', 'El PIN debe tener de 4 a 8 dígitos');
     if (editing && pin && !/^\d{4,8}$/.test(pin)) return setError('emp-error', 'El PIN debe tener de 4 a 8 dígitos');
 
-    var payload = { name: name, role: role, phone: phone };
+    var payload = {
+      name: name,
+      role: role,
+      phone: phone,
+      siteId: $('emp-site').value ? Number($('emp-site').value) : null
+    };
     if (pin) payload.pin = pin;
     if (editing) payload.active = active;
     else payload.code = code;
@@ -706,6 +856,7 @@
     try {
       var data = await RC.api.get('/api/admin/sites');
       state.sites = data.sites;
+      state.sitesLoaded = true;
       state.requireLocation = !!data.requireLocation;
       $('require-location').checked = state.requireLocation;
       renderSites();
@@ -1277,6 +1428,330 @@
     }
   }
 
+  /* ---------- workday, breaks and incidents ---------- */
+
+  function fillEmployeePicker(selectId) {
+    var select = $(selectId);
+    select.innerHTML = state.employees.map(function (emp) {
+      return '<option value="' + emp.id + '">' + escapeHtml(emp.name) + ' (' + escapeHtml(emp.code) + ')' +
+        (emp.active ? '' : ' · inactivo') + '</option>';
+    }).join('');
+    if (state.filter !== 'all') select.value = String(state.filter);
+    else if (select.options.length) select.selectedIndex = 0;
+  }
+
+  function parseWorkdayScopeValue(value) {
+    if (value === 'company') return { scope: 'company', id: null };
+    var parts = String(value || '').split(':');
+    return { scope: parts[0] === 'site' ? 'site' : 'employee', id: parts[1] ? Number(parts[1]) : null };
+  }
+
+  function workdayScopeContext(value) {
+    var parsed = parseWorkdayScopeValue(value);
+    var config = state.workdayConfig || {};
+    var defaults = config.defaults || {};
+    var companyEffective = config.companyEffective || defaults;
+    if (parsed.scope === 'company') {
+      return { scope: 'company', id: null, own: config.companyPolicy || null, inherited: defaults };
+    }
+    if (parsed.scope === 'site') {
+      var site = (state.sites || []).find(function (item) { return Number(item.id) === Number(parsed.id); });
+      return { scope: 'site', id: parsed.id, own: site && site.workdayPolicy ? site.workdayPolicy : null, inherited: companyEffective };
+    }
+    var emp = (state.employees || []).find(function (item) { return Number(item.id) === Number(parsed.id); });
+    var siteForEmp = emp && emp.siteId
+      ? (state.sites || []).find(function (item) { return Number(item.id) === Number(emp.siteId); })
+      : null;
+    var inherited = siteForEmp && siteForEmp.workdayPolicy ? siteForEmp.workdayPolicy : companyEffective;
+    return { scope: 'employee', id: parsed.id, own: emp && emp.workdayPolicy ? emp.workdayPolicy : null, inherited: inherited };
+  }
+
+  function fillWorkdayFields(policy) {
+    $('workday-daily-hours').value = String(policy.dailyOrdinaryMinutes / 60);
+    $('workday-weekly-hours').value = String(policy.weeklyOrdinaryMinutes / 60);
+    $('workday-double-hours').value = String(policy.doubleOvertimeWeeklyMinutes / 60);
+    $('workday-warning-hours').value = String(policy.dailyOvertimeWarningMinutes / 60);
+    for (var day = 1; day <= 7; day += 1) {
+      $('workday-day-' + day).checked = (policy.workdays || []).indexOf(day) >= 0;
+    }
+    $('workday-start').value = policy.startTime || '09:00';
+    $('workday-end').value = policy.endTime || '18:00';
+  }
+
+  function syncWorkdayScope() {
+    var ctx = workdayScopeContext($('workday-scope').value);
+    fillWorkdayFields(ctx.own || ctx.inherited);
+    var clearButton = $('workday-clear');
+    clearButton.hidden = !ctx.own;
+    clearButton.textContent = ctx.scope === 'company' ? 'Restablecer jornada predeterminada' : 'Quitar jornada propia';
+    var hint = $('workday-scope-hint');
+    if (ctx.scope === 'company') {
+      hint.textContent = ctx.own ? 'Jornada general de la empresa.' : 'Usando la jornada predeterminada de Tlapo.';
+    } else if (ctx.own) {
+      hint.textContent = ctx.scope === 'site' ? 'Jornada propia de este centro.' : 'Jornada propia de este empleado.';
+    } else {
+      hint.textContent = ctx.scope === 'site'
+        ? 'Sin jornada propia: hereda la jornada general de la empresa.'
+        : 'Sin jornada propia: hereda la de su centro asignado o, si no tiene, la general de la empresa.';
+    }
+  }
+
+  async function openWorkdayDialog() {
+    if (!state.employeesLoaded) await loadEmployees();
+    if (!state.sitesLoaded) await loadSites();
+    try {
+      state.workdayConfig = await RC.api.get('/api/admin/workday-policy');
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo cargar la jornada', 'error');
+      return;
+    }
+    var select = $('workday-scope');
+    var options = ['<option value="company">Empresa (jornada general)</option>'];
+    (state.sites || []).forEach(function (site) {
+      options.push('<option value="site:' + site.id + '">Centro: ' + escapeHtml(site.name) + '</option>');
+    });
+    (state.employees || []).forEach(function (emp) {
+      options.push('<option value="employee:' + emp.id + '">Empleado: ' + escapeHtml(emp.name) + ' (' + escapeHtml(emp.code) + ')</option>');
+    });
+    select.innerHTML = options.join('');
+    var filterValue = state.filter !== 'all' ? 'employee:' + state.filter : 'company';
+    select.value = options.some(function (option) { return option.indexOf('value="' + filterValue + '"') >= 0; }) ? filterValue : 'company';
+    setError('workday-error', '');
+    syncWorkdayScope();
+    openDialog('workday-dialog');
+  }
+
+  function policyFromWorkdayForm() {
+    var workdays = [];
+    for (var day = 1; day <= 7; day += 1) {
+      if ($('workday-day-' + day).checked) workdays.push(day);
+    }
+    var daily = Number($('workday-daily-hours').value);
+    var weekly = Number($('workday-weekly-hours').value);
+    var doubleHours = Number($('workday-double-hours').value);
+    var warning = Number($('workday-warning-hours').value);
+    if (!isFinite(daily) || !isFinite(weekly) || !isFinite(doubleHours) || !isFinite(warning)) {
+      return { error: 'Revisa las horas capturadas' };
+    }
+    if (!workdays.length) return { error: 'Selecciona al menos un día laborable' };
+    return {
+      policy: {
+        dailyOrdinaryMinutes: Math.round(daily * 60),
+        weeklyOrdinaryMinutes: Math.round(weekly * 60),
+        doubleOvertimeWeeklyMinutes: Math.round(doubleHours * 60),
+        dailyOvertimeWarningMinutes: Math.round(warning * 60),
+        workdays: workdays,
+        startTime: $('workday-start').value,
+        endTime: $('workday-end').value
+      }
+    };
+  }
+
+  async function saveWorkday(event) {
+    event.preventDefault();
+    var parsed = parseWorkdayScopeValue($('workday-scope').value);
+    var result = policyFromWorkdayForm();
+    if (result.error) return setError('workday-error', result.error);
+    var saveButton = $('workday-save');
+    saveButton.disabled = true;
+    setError('workday-error', '');
+    try {
+      var payload = { scope: parsed.scope, policy: result.policy };
+      if (parsed.scope !== 'company') payload.id = parsed.id;
+      await RC.api.patch('/api/admin/workday-policy', payload);
+      closeDialog('workday-dialog');
+      RC.toast('Jornada actualizada');
+      state.workdayConfig = null;
+      await Promise.all([
+        loadEmployees(),
+        loadSites(),
+        loadWeek(state.weekStart || state.currentWeekStart)
+      ]);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('workday-error', error.message || 'No se pudo guardar la jornada');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function clearWorkday() {
+    var parsed = parseWorkdayScopeValue($('workday-scope').value);
+    var ctx = workdayScopeContext($('workday-scope').value);
+    if (!ctx.own) return;
+    var message = parsed.scope === 'company'
+      ? '¿Restablecer la jornada predeterminada de Tlapo?'
+      : '¿Quitar la jornada propia de este ámbito y heredar la configuración superior?';
+    if (!window.confirm(message)) return;
+    var clearButton = $('workday-clear');
+    clearButton.disabled = true;
+    setError('workday-error', '');
+    try {
+      var payload = { scope: parsed.scope, policy: null };
+      if (parsed.scope !== 'company') payload.id = parsed.id;
+      await RC.api.patch('/api/admin/workday-policy', payload);
+      closeDialog('workday-dialog');
+      RC.toast('Jornada restablecida');
+      state.workdayConfig = null;
+      await Promise.all([
+        loadEmployees(),
+        loadSites(),
+        loadWeek(state.weekStart || state.currentWeekStart)
+      ]);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('workday-error', error.message || 'No se pudo restablecer la jornada');
+    } finally {
+      clearButton.disabled = false;
+    }
+  }
+
+  async function openBreakDialog() {
+    if (!state.employeesLoaded) await loadEmployees();
+    if (!state.employees.length) {
+      RC.toast('Crea un empleado antes de agregar descansos');
+      showView('empleados');
+      return;
+    }
+    fillEmployeePicker('break-employee');
+    $('break-date').value = todayKey();
+    $('break-start').value = RC.time.timeText(nowMs(), state.tz);
+    $('break-end').value = RC.time.timeText(nowMs() + 3600000, state.tz);
+    $('break-kind').value = 'meal';
+    $('break-note').value = '';
+    setError('break-error', '');
+    openDialog('break-dialog');
+  }
+
+  async function saveBreak(event) {
+    event.preventDefault();
+    var payload = {
+      employeeId: Number($('break-employee').value),
+      date: $('break-date').value,
+      startTime: $('break-start').value,
+      endTime: $('break-end').value,
+      kind: $('break-kind').value,
+      note: $('break-note').value.trim()
+    };
+    if (!payload.employeeId) return setError('break-error', 'Selecciona un empleado');
+    if (!payload.date) return setError('break-error', 'Indica la fecha');
+    if (!payload.startTime || !payload.endTime) return setError('break-error', 'Indica la hora de inicio y fin');
+    var saveButton = $('break-save');
+    saveButton.disabled = true;
+    setError('break-error', '');
+    try {
+      await RC.api.post('/api/admin/breaks', payload);
+      closeDialog('break-dialog');
+      state.tab = 'breaks';
+      RC.toast('Descanso agregado');
+      await loadWeek(state.weekStart || state.currentWeekStart);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('break-error', error.message || 'No se pudo agregar el descanso');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function removeBreakRecord(id) {
+    if (!window.confirm('¿Quitar este descanso? Las marcas originales no se modifican.')) return;
+    try {
+      await RC.api.del('/api/admin/breaks/' + encodeURIComponent(id));
+      RC.toast('Descanso eliminado');
+      await loadWeek(state.weekStart || state.currentWeekStart);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo quitar el descanso', 'error');
+    }
+  }
+
+  function toggleIncidentTypeField() {
+    $('incident-type-name-field').hidden = $('incident-type').value !== '__other__';
+  }
+
+  async function openIncidentDialog() {
+    if (!state.employeesLoaded) await loadEmployees();
+    if (!state.employees.length) {
+      RC.toast('Crea un empleado antes de agregar incidencias');
+      showView('empleados');
+      return;
+    }
+    try {
+      var data = await RC.api.get('/api/admin/incident-types');
+      state.incidentTypes = data.types || [];
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron cargar los tipos de incidencia', 'error');
+      return;
+    }
+    fillEmployeePicker('incident-employee');
+    var typeSelect = $('incident-type');
+    typeSelect.innerHTML = state.incidentTypes.map(function (item) {
+      return '<option value="' + item.id + '">' + escapeHtml(item.name) + '</option>';
+    }).join('') + '<option value="__other__">Otro tipo…</option>';
+    typeSelect.value = state.incidentTypes.length ? String(state.incidentTypes[0].id) : '__other__';
+    $('incident-date').value = todayKey();
+    $('incident-type-name').value = '';
+    $('incident-reason').value = '';
+    $('incident-evidence').value = '';
+    setError('incident-error', '');
+    toggleIncidentTypeField();
+    openDialog('incident-dialog');
+  }
+
+  async function saveIncident(event) {
+    event.preventDefault();
+    var typeValue = $('incident-type').value;
+    var reason = $('incident-reason').value.trim();
+    var evidence = $('incident-evidence').value.trim();
+    if (!Number($('incident-employee').value)) return setError('incident-error', 'Selecciona un empleado');
+    if (!$('incident-date').value) return setError('incident-error', 'Indica la fecha');
+    if (reason.length < 3) return setError('incident-error', 'Indica el motivo de la incidencia');
+    if (evidence.length < 3) return setError('incident-error', 'Indica la evidencia de la incidencia');
+    var payload = {
+      employeeId: Number($('incident-employee').value),
+      date: $('incident-date').value,
+      reason: reason,
+      evidence: evidence
+    };
+    if (typeValue === '__other__') {
+      var typeName = $('incident-type-name').value.trim();
+      if (typeName.length < 2) return setError('incident-error', 'Indica el nombre del nuevo tipo');
+      payload.typeName = typeName;
+    } else {
+      payload.typeId = Number(typeValue);
+    }
+    var saveButton = $('incident-save');
+    saveButton.disabled = true;
+    setError('incident-error', '');
+    try {
+      await RC.api.post('/api/admin/incidents', payload);
+      closeDialog('incident-dialog');
+      state.tab = 'incidents';
+      state.incidentTypes = null;
+      RC.toast('Incidencia agregada');
+      await loadWeek(state.weekStart || state.currentWeekStart);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('incident-error', error.message || 'No se pudo agregar la incidencia');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function removeIncidentRecord(id) {
+    if (!window.confirm('¿Quitar esta incidencia? Las marcas originales no se modifican.')) return;
+    try {
+      await RC.api.del('/api/admin/incidents/' + encodeURIComponent(id));
+      RC.toast('Incidencia eliminada');
+      await loadWeek(state.weekStart || state.currentWeekStart);
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo quitar la incidencia', 'error');
+    }
+  }
+
   /* ---------- audit ---------- */
 
   async function loadAudit() {
@@ -1361,6 +1836,28 @@
         ].filter(Boolean).join(' · ');
       case 'settings.updated':
         return d.requireLocation ? 'Exigir ubicación: activado' : 'Exigir ubicación: desactivado';
+      case 'workday.policy.updated': {
+        var scopeLabel = { company: 'Empresa', site: 'Centro', employee: 'Empleado' }[d.scope] || d.scope || '';
+        if (!d.policy) return scopeLabel + ': hereda la configuración superior';
+        return [
+          scopeLabel,
+          (d.policy.dailyOrdinaryMinutes / 60) + ' h diarias',
+          (d.policy.weeklyOrdinaryMinutes / 60) + ' h semanales',
+          d.policy.doubleOvertimeWeeklyMinutes / 60 + ' h extra dobles'
+        ].join(' · ');
+      }
+      case 'break.created':
+        return [d.dateKey, (d.minutes || 0) + ' min', breakKindLabel(d.kind), d.note || ''].filter(Boolean).join(' · ');
+      case 'break.deleted':
+        return [
+          d.startAt ? RC.time.keyLabel(RC.time.dateKeyOf(d.startAt, state.tz)) : '',
+          breakKindLabel(d.kind),
+          'Eliminado'
+        ].filter(Boolean).join(' · ');
+      case 'incident.created':
+        return [d.dateKey, d.typeName, d.reason || ''].filter(Boolean).join(' · ');
+      case 'incident.deleted':
+        return [d.dateKey, d.typeName, 'Eliminada'].filter(Boolean).join(' · ');
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
       case 'telegram.broadcast':
@@ -1377,7 +1874,7 @@
         return 'WhatsApp vinculado';
       case 'export.csv':
         return [
-          d.type === 'summary' ? 'Resumen' : 'Detalle',
+          d.type === 'summary' ? 'Resumen' : d.type === 'breaks' ? 'Descansos' : d.type === 'incidents' ? 'Incidencias' : 'Detalle',
           d.weekStart ? 'Semana del ' + RC.time.keyDateLabel(d.weekStart) : ''
         ].filter(Boolean).join(' · ');
       case 'admin.password_changed':
@@ -1579,12 +2076,23 @@
 
     document.querySelectorAll('[data-tab]').forEach(function (button) {
       button.addEventListener('click', function () {
-        state.tab = button.dataset.tab === 'punches' ? 'punches' : 'pairs';
+        var nextTab = button.dataset.tab;
+        state.tab = ['pairs', 'punches', 'breaks', 'incidents'].indexOf(nextTab) >= 0 ? nextTab : 'pairs';
         renderRecords();
       });
     });
 
     $('records-table').addEventListener('click', function (event) {
+      var removeBreakButton = event.target.closest('[data-remove-break]');
+      if (removeBreakButton) {
+        removeBreakRecord(removeBreakButton.dataset.removeBreak);
+        return;
+      }
+      var removeIncidentButton = event.target.closest('[data-remove-incident]');
+      if (removeIncidentButton) {
+        removeIncidentRecord(removeIncidentButton.dataset.removeIncident);
+        return;
+      }
       var regularizeButton = event.target.closest('[data-regularize]');
       if (regularizeButton && state.weekData) {
         var toRegularize = state.weekData.punches.find(function (p) { return String(p.id) === String(regularizeButton.dataset.regularize); });
@@ -1605,6 +2113,15 @@
     $('regularize-dialog').addEventListener('close', function () {
       state.regularizePunchId = null;
     });
+    $('workday-btn').addEventListener('click', openWorkdayDialog);
+    $('workday-form').addEventListener('submit', saveWorkday);
+    $('workday-scope').addEventListener('change', syncWorkdayScope);
+    $('workday-clear').addEventListener('click', clearWorkday);
+    $('add-break-btn').addEventListener('click', openBreakDialog);
+    $('break-form').addEventListener('submit', saveBreak);
+    $('add-incident-btn').addEventListener('click', openIncidentDialog);
+    $('incident-form').addEventListener('submit', saveIncident);
+    $('incident-type').addEventListener('change', toggleIncidentTypeField);
 
     $('add-employee-btn').addEventListener('click', function () { openEmployeeDialog(null); });
     $('employee-form').addEventListener('submit', saveEmployee);

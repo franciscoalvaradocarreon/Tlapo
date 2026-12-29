@@ -11,11 +11,14 @@ const expectedTables = [
   'companies',
   'company_channels',
   'employees',
+  'incident_types',
+  'incidents',
   'platform_admins',
   'platform_audit',
   'platform_channels',
   'platform_sessions',
   'punches',
+  'punch_regularizations',
   'sessions',
   'settings',
   'sites',
@@ -23,7 +26,8 @@ const expectedTables = [
   'telegram_locations',
   'telegram_messages',
   'whatsapp_locations',
-  'whatsapp_messages'
+  'whatsapp_messages',
+  'workday_breaks'
 ];
 
 async function main() {

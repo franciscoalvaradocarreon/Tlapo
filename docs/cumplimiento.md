@@ -28,11 +28,12 @@ La misma reforma modificó los artículos 58, 59, 61, 66, 67, 68, 69 y 71 de la 
 Tlapo hoy:
 
 - registra marcas, las empareja en jornadas y suma horas;
-- no separa horas ordinarias, dobles y triples;
-- no valida los topes diarios o semanales ni la gradualidad por año;
-- no distingue jornada diurna, nocturna o mixta, ni la edad del trabajador;
-- no guarda una autorización o aceptación específica para horas extraordinarias;
-- muestra el total semanal y el resumen, pero no una advertencia de posible exceso.
+- separa horas ordinarias, extra dobles y extra triples según una jornada configurable por empresa, centro o empleado;
+- registra descansos y los resta del tiempo trabajado; registra incidencias con motivo y evidencia;
+- muestra advertencias configurables de posible exceso diario y semanal;
+- todavía no valida automáticamente la gradualidad por año, la jornada diurna, nocturna o mixta, la edad del trabajador ni una autorización específica para horas extraordinarias.
+
+Los topes predeterminados son editables y deben validarse con el área legal. Tlapo clasifica horas; no calcula montos de nómina.
 
 Esto no impide cumplir con la obligación mínima del artículo 132, fracción XXXIV —registrar inicio y finalización—, pero sí limita la evidencia para acreditar el cumplimiento de los límites de jornada y horas extra.
 
@@ -90,12 +91,12 @@ Cuando se publiquen las disposiciones generales, revisa al menos:
 ## Brechas de Tlapo frente a la reforma
 
 - **Registro mínimo:** cubierto con marcas electrónicas, hora del servidor, inicio y finalización, correcciones con motivo, bitácora y exportación CSV.
-- **Horas extra y jornada gradual:** falta el desglose y avisos descritos arriba.
+- **Horas extra y jornada gradual:** el desglose, descansos y advertencias configurables ya existen; falta validar los topes legales y la gradualidad por año, distinguir tipo de jornada y edad, y registrar autorización de horas extraordinarias.
 - **Entrega a la autoridad:** el CSV y el resumen son útiles, pero aún no existe un formato oficial. Conviene preparar un expediente descargable por periodo.
 - **Acuerdo:** la aceptación semanal con hash es evidencia; conviene complementarla con lineamientos internos firmados y una constancia de aceptación del método de registro.
-- **Descansos y comidas:** el reloj cuenta el tiempo entre marcas; todavía no hay una forma de marcar o excluir descansos. La STPS debe determinar si cuentan.
+- **Descansos y comidas:** administración puede registrar pausas, comidas y descansos que se restan del tiempo trabajado sin alterar las marcas. No son marcas en tiempo real y la STPS debe confirmar el tratamiento aplicable.
 - **Retención y privacidad:** falta un procedimiento documentado de conservación y el contrato de encargado; el aviso ya usa los datos legales por empresa, pero el texto debe revisarse con el área legal.
-- **Coherencia del aviso de privacidad:** el aviso menciona el cálculo de horas ordinarias, extraordinarias, retardos, ausencias y descansos; hoy no todos esos cálculos existen.
+- **Coherencia del aviso de privacidad:** ya existen cálculo de horas ordinarias, extraordinarias y descansos, e incidencias; siguen pendientes los cálculos de retardos y otros conceptos que el aviso deba mencionar. El texto debe revisarse con el área legal.
 - **Pendientes externos:** ámbito, excepciones, gradualidad, especificaciones técnicas y posible registro o formato de entrega ante la STPS siguen sin publicarse.
 
 ## Operación multiempresa

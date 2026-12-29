@@ -414,13 +414,16 @@
     $('week-range').textContent = RC.time.weekRangeLabel(report.weekStart);
     $('next-week').disabled = report.weekStart >= currentStart;
     $('week-chart-sub').textContent = RC.time.weekRangeLabel(report.weekStart);
-    $('detail-sub').textContent = report.pairs.length === 1 ? '1 jornada' : report.pairs.length + ' jornadas';
+    var detailParts = [report.pairs.length === 1 ? '1 jornada' : report.pairs.length + ' jornadas'];
+    if ((report.breaks || []).length) detailParts.push(report.breaks.length === 1 ? '1 descanso' : report.breaks.length + ' descansos');
+    if ((report.incidents || []).length) detailParts.push(report.incidents.length === 1 ? '1 incidencia' : report.incidents.length + ' incidencias');
+    $('detail-sub').textContent = detailParts.join(' · ');
 
     var acceptance = report.acceptance;
     var acceptTitle = $('accept-title');
     var acceptSub = $('accept-sub');
     var acceptBtn = $('accept-btn');
-    if (!report.pairs.length && !report.open) {
+    if (!report.pairs.length && !report.open && !(report.incidents || []).length) {
       acceptTitle.textContent = 'Sin registros en esta semana';
       acceptSub.textContent = 'Cuando tengas checados aparecerán aquí.';
       acceptBtn.hidden = true;
@@ -437,7 +440,7 @@
       acceptBtn.disabled = false;
     } else {
       acceptTitle.textContent = 'Reporte pendiente de aceptar';
-      acceptSub.textContent = 'Al aceptar confirmas que los horarios de esta semana son correctos.';
+      acceptSub.textContent = 'Al aceptar confirmas que los horarios, descansos e incidencias de esta semana son correctos.';
       acceptBtn.hidden = false;
       acceptBtn.textContent = 'Aceptar reporte';
       acceptBtn.disabled = false;
@@ -457,7 +460,14 @@
     }
 
     $('stat-total').textContent = RC.time.formatHours(report.totalMs);
-    $('stat-total-caption').textContent = report.open ? 'Solo jornadas cerradas' : 'Horas de la semana';
+    var reportSummary = report.summary || { ordinaryMs: 0, overtimeMs: 0, breakMs: 0 };
+    if (reportSummary.ordinaryMs || reportSummary.overtimeMs || reportSummary.breakMs) {
+      $('stat-total-caption').textContent = RC.time.formatHours(reportSummary.ordinaryMs || 0) + ' ordinarias · ' +
+        RC.time.formatHours(reportSummary.overtimeMs || 0) + ' extra · ' +
+        RC.time.formatHours(reportSummary.breakMs || 0) + ' descanso';
+    } else {
+      $('stat-total-caption').textContent = report.open ? 'Solo jornadas cerradas' : 'Horas de la semana';
+    }
     $('stat-days').textContent = String(report.workedDays);
     $('stat-open').textContent = report.open ? 'Sí' : 'No';
     $('stat-open-caption').textContent = report.open
@@ -520,28 +530,67 @@
     }).join('');
 
     var tableWrap = $('week-table');
-    if (!report.pairs.length) {
-      tableWrap.innerHTML = '<p class="empty">No hay jornadas en esta semana</p>';
+    var incidentList = report.incidents || [];
+    var pairList = report.pairs || [];
+    if (!pairList.length && !incidentList.length) {
+      tableWrap.innerHTML = '<p class="empty">No hay jornadas ni incidencias en esta semana</p>';
       return;
     }
-    var sortedPairs = report.pairs.slice().sort(function (a, b) { return a.inAt - b.inAt; });
-    var rows = sortedPairs.map(function (pair) {
-      var inTimeHtml = pair.inTime + (pair.inAlternative
-        ? '<span class="cell-sub">Alternativo ' + (pair.inAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
-        : '');
-      var outTimeHtml = pair.open ? 'En curso' : pair.outTime + (pair.outAlternative
-        ? '<span class="cell-sub">Alternativo ' + (pair.outAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
-        : '');
-      return '<tr>' +
-        '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
-        '<td class="tbl-time">' + inTimeHtml + '</td>' +
-        '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
-        '<td class="num tbl-hours">' + (pair.open ? '—' : RC.time.formatHours(pair.totalMs)) + '</td>' +
-        '</tr>';
-    }).join('');
-    tableWrap.innerHTML = '<table class="data-table">' +
-      '<thead><tr><th scope="col">Día</th><th scope="col">Entrada</th><th scope="col">Salida</th><th scope="col" class="num">Horas</th></tr></thead>' +
-      '<tbody>' + rows + '</tbody></table>';
+    var content = '';
+    if (pairList.length) {
+      var sortedPairs = pairList.slice().sort(function (a, b) { return a.inAt - b.inAt; });
+      var rows = sortedPairs.map(function (pair) {
+        var inTimeHtml = pair.inTime + (pair.inAlternative
+          ? '<span class="cell-sub">Alternativo ' + (pair.inAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+          : '');
+        var outTimeHtml = pair.open ? 'En curso' : pair.outTime + (pair.outAlternative
+          ? '<span class="cell-sub">Alternativo ' + (pair.outAlternativeRegularized ? 'regularizado' : 'pendiente') + '</span>'
+          : '');
+        var breakLabel = pair.open ? '—' : (pair.breakMs > 0 ? Math.round(pair.breakMs / 60000) + ' min' : '—');
+        var ordinaryLabel = pair.open ? '—' : RC.time.formatHours(pair.ordinaryMs || 0);
+        var overtimeLabel = '—';
+        if (!pair.open && pair.overtimeMs > 0) {
+          var extraParts = [];
+          if (pair.overtimeDoubleMs > 0) extraParts.push('Doble ' + RC.time.formatHours(pair.overtimeDoubleMs));
+          if (pair.overtimeTripleMs > 0) extraParts.push('Triple ' + RC.time.formatHours(pair.overtimeTripleMs));
+          overtimeLabel = RC.time.formatHours(pair.overtimeMs) +
+            '<span class="cell-sub">' + extraParts.join(' · ') + '</span>';
+        }
+        return '<tr>' +
+          '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
+          '<td class="tbl-time">' + inTimeHtml + '</td>' +
+          '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
+          '<td class="num">' + breakLabel + '</td>' +
+          '<td class="num">' + ordinaryLabel + '</td>' +
+          '<td class="num">' + overtimeLabel + '</td>' +
+          '<td class="num tbl-hours">' + (pair.open ? '—' : RC.time.formatHours(pair.totalMs)) + '</td>' +
+          '</tr>';
+      }).join('');
+      content += '<table class="data-table">' +
+        '<thead><tr><th scope="col">Día</th><th scope="col">Entrada</th><th scope="col">Salida</th>' +
+        '<th scope="col" class="num">Descanso</th><th scope="col" class="num">Ordinarias</th>' +
+        '<th scope="col" class="num">Extra</th><th scope="col" class="num">Total</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table>';
+    }
+    if (incidentList.length) {
+      var incidentRows = incidentList.map(function (item) {
+        return '<tr>' +
+          '<td class="tbl-date">' + RC.time.keyLabel(item.dateKey) + '</td>' +
+          '<td>' + RC.escapeHtml(item.typeName) + '</td>' +
+          '<td>' + RC.escapeHtml(item.reason) + '</td>' +
+          '<td>' + RC.escapeHtml(item.evidence) + '</td>' +
+          '</tr>';
+      }).join('');
+      content += '<p class="subtable-title">Incidencias</p><table class="data-table">' +
+        '<thead><tr><th scope="col">Día</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
+        '<th scope="col">Evidencia</th></tr></thead><tbody>' + incidentRows + '</tbody></table>';
+    }
+    if ((report.warnings || []).length) {
+      content += '<div class="notice report-advisories"><strong>Advertencias de jornada</strong><ul>' +
+        report.warnings.map(function (warning) { return '<li>' + RC.escapeHtml(warning.message) + '</li>'; }).join('') +
+        '</ul></div>';
+    }
+    tableWrap.innerHTML = content;
   }
 
   async function acceptReport() {

@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const time = require('./time');
 const integrity = require('./integrity');
+const workday = require('./workday');
 
 const DAY_MS = 86400000;
 
@@ -26,6 +27,9 @@ function adminEmployee(row) {
     role: row.role || '',
     phone: row.phone || '',
     active: !!row.active,
+    siteId: row.site_id || null,
+    siteName: row.site_name || '',
+    workdayPolicy: workday.parseStoredPolicy(row.workday_policy),
     telegramLinked: !!row.telegram_linked,
     channelLinked: !!row.channel_linked,
     createdAt: row.created_at,
@@ -446,6 +450,52 @@ async function regularizeAlternativePunch(db, options) {
   });
 }
 
+function breakView(row, tz) {
+  return {
+    id: row.id,
+    employeeId: row.employee_id,
+    dateKey: time.dateKey(row.start_at, tz),
+    endDateKey: time.dateKey(row.end_at, tz),
+    startAt: row.start_at,
+    endAt: row.end_at,
+    startTime: time.timeLabel(row.start_at, tz),
+    endTime: time.timeLabel(row.end_at, tz),
+    minutes: Math.round((row.end_at - row.start_at) / 60000),
+    kind: row.kind,
+    note: row.note || null,
+    createdAt: row.created_at
+  };
+}
+
+function incidentView(row) {
+  return {
+    id: row.id,
+    employeeId: row.employee_id,
+    dateKey: row.date_key,
+    typeId: row.type_id,
+    typeName: row.type_name || row.incident_type_name || '',
+    reason: row.reason,
+    evidence: row.evidence,
+    createdAt: row.created_at,
+    createdBy: row.created_by || null,
+    createdByUsername: row.created_by_username || null
+  };
+}
+
+async function resolveEmployeeWorkday(db, companyId, employee) {
+  const companyRow = await db.prepare(
+    "SELECT value FROM settings WHERE company_id = ? AND key = 'workday_policy'"
+  ).get(companyId);
+  const siteRow = employee.site_id
+    ? await db.prepare('SELECT workday_policy FROM sites WHERE company_id = ? AND id = ?').get(companyId, employee.site_id)
+    : null;
+  return workday.resolvePolicy({
+    company: companyRow ? companyRow.value : null,
+    site: siteRow ? siteRow.workday_policy : null,
+    employee: employee.workday_policy
+  });
+}
+
 async function buildWeekReport(db, options) {
   const { companyId, employeeId, weekStart, tz, now = Date.now() } = options;
   if (!companyId) throw new Error('buildWeekReport requiere companyId');
@@ -468,7 +518,7 @@ async function buildWeekReport(db, options) {
     return key >= weekStart && key <= weekEnd;
   };
 
-  const pairs = allPairs.filter(inWeek).map((pair) => {
+  const rawPairs = allPairs.filter(inWeek).map((pair) => {
     const dateKeyValue = time.dateKey(pair.in.at, tz);
     return {
       inId: pair.in.id,
@@ -493,6 +543,33 @@ async function buildWeekReport(db, options) {
     };
   });
 
+  const minPairAt = rawPairs.length ? Math.min.apply(null, rawPairs.map((pair) => pair.inAt)) : 0;
+  const maxPairAt = rawPairs.length ? Math.max.apply(null, rawPairs.map((pair) => pair.outAt || pair.inAt)) : 0;
+  const breakRows = rawPairs.length
+    ? await db.prepare(
+      'SELECT * FROM workday_breaks WHERE company_id = ? AND employee_id = ? AND end_at > ? AND start_at < ? ORDER BY start_at ASC, id ASC'
+    ).all(companyId, employeeId, minPairAt, maxPairAt)
+    : [];
+  const incidentRows = await db.prepare(`
+    SELECT i.*, t.name AS type_name, a.username AS created_by_username
+    FROM incidents i
+    JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
+    LEFT JOIN admins a ON a.id = i.created_by AND a.company_id = i.company_id
+    WHERE i.company_id = ? AND i.employee_id = ? AND i.date_key >= ? AND i.date_key <= ?
+    ORDER BY i.date_key ASC, i.id ASC
+  `).all(companyId, employeeId, weekStart, weekEnd);
+  const workdayConfig = await resolveEmployeeWorkday(db, companyId, employee);
+  const classified = workday.classifyWeek({
+    pairs: rawPairs,
+    breaks: breakRows.map((row) => ({ startAt: row.start_at, endAt: row.end_at })),
+    policy: workdayConfig.policy
+  });
+  const pairs = classified.pairs;
+  const summary = classified.summary;
+  const warnings = classified.warnings;
+  const breakViews = breakRows.map((row) => breakView(row, tz));
+  const incidentViews = incidentRows.map(incidentView);
+
   const openAll = allPairs.find((pair) => pair.open) || null;
   const open = openAll && inWeek(openAll)
     ? {
@@ -505,12 +582,12 @@ async function buildWeekReport(db, options) {
       }
     : null;
 
-  const totalMs = pairs.reduce((sum, pair) => sum + pair.totalMs, 0);
+  const totalMs = summary.workedMs;
   const workedDays = new Set(
     pairs.filter((pair) => !pair.open && pair.totalMs > 0).map((pair) => pair.dateKey)
   ).size;
 
-  const canonical = JSON.stringify({
+  const canonicalData = {
     employeeId: employee.id,
     weekStart,
     weekEnd,
@@ -524,7 +601,40 @@ async function buildWeekReport(db, options) {
       inLocationKind: pair.inLocationKind,
       outLocationKind: pair.outLocationKind
     }))
-  });
+  };
+  if (workdayConfig.source !== 'default' || breakRows.length > 0 || incidentRows.length > 0) {
+    canonicalData.workdayPolicy = workdayConfig.policy;
+    canonicalData.summary = summary;
+    canonicalData.breaks = breakRows.map((row) => ({
+      id: row.id,
+      startAt: row.start_at,
+      endAt: row.end_at,
+      kind: row.kind,
+      note: row.note || null
+    }));
+    canonicalData.incidents = incidentRows.map((row) => ({
+      id: row.id,
+      dateKey: row.date_key,
+      typeId: row.type_id,
+      typeName: row.type_name || '',
+      reason: row.reason,
+      evidence: row.evidence
+    }));
+    canonicalData.pairs = pairs.map((pair) => ({
+      inId: pair.inId,
+      outId: pair.outId,
+      inAt: pair.inAt,
+      outAt: pair.outAt,
+      inLocationKind: pair.inLocationKind,
+      outLocationKind: pair.outLocationKind,
+      breakMs: pair.breakMs,
+      ordinaryMs: pair.ordinaryMs,
+      overtimeMs: pair.overtimeMs,
+      overtimeDoubleMs: pair.overtimeDoubleMs,
+      overtimeTripleMs: pair.overtimeTripleMs
+    }));
+  }
+  const canonical = JSON.stringify(canonicalData);
   const hash = crypto.createHash('sha256').update(canonical).digest('hex');
 
   const acceptanceRow = await db.prepare(
@@ -545,6 +655,12 @@ async function buildWeekReport(db, options) {
     weekEnd,
     tz,
     pairs,
+    breaks: breakViews,
+    incidents: incidentViews,
+    workdayPolicy: workdayConfig.policy,
+    workdayPolicySource: workdayConfig.source,
+    summary,
+    warnings,
     totalMs,
     workedDays,
     open,
@@ -648,17 +764,56 @@ async function buildAdminWeek(db, options) {
     accuracyM: p.accuracy_m === null || p.accuracy_m === undefined ? null : p.accuracy_m
   }));
 
+  const adminBreakRows = await db.prepare(`
+    SELECT b.*, e.code AS employee_code, e.name AS employee_name
+    FROM workday_breaks b
+    JOIN employees e ON e.id = b.employee_id AND e.company_id = b.company_id
+    WHERE b.company_id = ? AND b.start_at >= ? AND b.start_at < ?
+    ORDER BY b.start_at DESC, b.id DESC
+  `).all(companyId, range.startMs, range.endMs);
+  const breaks = adminBreakRows.map((row) => Object.assign(breakView(row, tz), {
+    employeeCode: row.employee_code,
+    employeeName: row.employee_name
+  }));
+
+  const adminIncidentRows = await db.prepare(`
+    SELECT i.*, t.name AS type_name, e.code AS employee_code, e.name AS employee_name,
+           a.username AS created_by_username
+    FROM incidents i
+    JOIN employees e ON e.id = i.employee_id AND e.company_id = i.company_id
+    JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
+    LEFT JOIN admins a ON a.id = i.created_by AND a.company_id = i.company_id
+    WHERE i.company_id = ? AND i.date_key >= ? AND i.date_key <= ?
+    ORDER BY i.date_key DESC, i.id DESC
+  `).all(companyId, weekStart, weekEnd);
+  const incidents = adminIncidentRows.map((row) => Object.assign(incidentView(row), {
+    employeeCode: row.employee_code,
+    employeeName: row.employee_name
+  }));
+
   const totals = new Map();
   for (const report of reports) {
     for (const pair of report.pairs) {
       if (pair.open) continue;
-      totals.set(pair.dateKey, (totals.get(pair.dateKey) || 0) + pair.totalMs);
+      const day = totals.get(pair.dateKey) || {
+        totalMs: 0, ordinaryMs: 0, overtimeMs: 0, overtimeDoubleMs: 0, overtimeTripleMs: 0, breakMs: 0
+      };
+      day.totalMs += pair.totalMs;
+      day.ordinaryMs += pair.ordinaryMs;
+      day.overtimeMs += pair.overtimeMs;
+      day.overtimeDoubleMs += pair.overtimeDoubleMs;
+      day.overtimeTripleMs += pair.overtimeTripleMs;
+      day.breakMs += pair.breakMs;
+      totals.set(pair.dateKey, day);
     }
   }
   const days = [];
   for (let i = 0; i < 7; i++) {
     const key = time.addDateKey(weekStart, i);
-    days.push({ dateKey: key, totalMs: totals.get(key) || 0 });
+    const day = totals.get(key) || {
+      totalMs: 0, ordinaryMs: 0, overtimeMs: 0, overtimeDoubleMs: 0, overtimeTripleMs: 0, breakMs: 0
+    };
+    days.push(Object.assign({ dateKey: key }, day));
   }
 
   return {
@@ -668,6 +823,8 @@ async function buildAdminWeek(db, options) {
     now,
     employees: reports,
     punches,
+    breaks,
+    incidents,
     days
   };
 }
@@ -701,7 +858,7 @@ async function acceptReport(db, options) {
     if (report.hash !== hash) {
       return { ok: false, error: 'stale', message: 'El reporte cambió; vuelve a revisarlo', report };
     }
-    if (report.pairs.length === 0) {
+    if (report.pairs.length === 0 && report.incidents.length === 0) {
       return { ok: false, error: 'empty', message: 'No hay registros en esa semana' };
     }
 
@@ -727,6 +884,12 @@ async function acceptReport(db, options) {
       weekStart: report.weekStart,
       weekEnd: report.weekEnd,
       pairs: report.pairs,
+      breaks: report.breaks,
+      incidents: report.incidents,
+      workdayPolicy: report.workdayPolicy,
+      workdayPolicySource: report.workdayPolicySource,
+      summary: report.summary,
+      warnings: report.warnings,
       totalMs: report.totalMs,
       open: report.open,
       hash: report.hash,
@@ -781,6 +944,8 @@ module.exports = {
   insertManualPunch,
   voidPunch,
   regularizeAlternativePunch,
+  breakView,
+  incidentView,
   buildWeekReport,
   buildEmployeeOverview,
   buildAdminWeek,

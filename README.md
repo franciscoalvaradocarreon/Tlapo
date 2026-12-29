@@ -86,13 +86,14 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 
 ### Administración de la empresa
 
-- **Asistencia**: semana, empleado, jornadas, marcas, exportación CSV.
-- **Empleados**: nombre legal, clave o número de trabajador, puesto o área, PIN, teléfono y estado. Un empleado inactivo no inicia sesión ni marca.
+- **Asistencia**: semana, empleado, jornadas, marcas, descansos e incidencias. Incluye exportaciones CSV de resumen, detalle, descansos e incidencias.
+- **Jornada**: horas ordinarias diarias y semanales, horas extra dobles/triples, aviso diario de exceso, días laborables y horario de referencia configurables por empresa, centro o empleado. Los descansos capturados se restan del tiempo trabajado y las incidencias se consultan aparte; las marcas originales no se tocan. Ver `docs/jornada.md`.
+- **Empleados**: nombre legal, clave o número de trabajador, puesto o área, centro de trabajo asignado, PIN, teléfono y estado. Un empleado inactivo no inicia sesión ni marca.
 - **Ubicaciones**: nombre y domicilio del centro de trabajo, geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
 - **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.
 - **Comunicados**: envía un mensaje de texto por Telegram a todos los empleados activos que tengan su chat vinculado. Puede incluir una imagen opcional JPG, PNG o WebP de hasta 5 MB; con imagen, el texto se envía como pie de foto (máximo 1024 caracteres). Admite emojis escritos o pegados y ofrece botones de emojis frecuentes que los insertan en el cursor. Requiere el canal de Telegram configurado, activo y fuera de modo de prueba; no llega a empleados sin vincular ni inactivos. El envío queda en la bitácora.
 - **Correcciones**: una marca incorrecta se anula con motivo y, si corresponde, se agrega una marca manual con fecha, hora y motivo. Cuando no es posible marcar por los canales normales, administración puede capturar un registro alternativo con motivo, evidencia y responsable; queda pendiente hasta regularizarse sin modificar el original. No hay borrado definitivo ni edición en sitio; todo queda en la bitácora. Una anulación que rompa la secuencia entrada/salida se rechaza.
-- **Reporte semanal**: hash SHA-256 de las marcas de la semana y aceptación por el empleado. Si después cambia una marca, la aceptación deja de coincidir y se pide revisar de nuevo.
+- **Reporte semanal**: hash SHA-256 de las marcas, la jornada efectiva, los descansos, las incidencias y la clasificación de horas; el empleado lo acepta. Si después cambia cualquiera de esos datos, la aceptación deja de coincidir y se pide revisar de nuevo.
 - **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones. Incluye verificación de la cadena de integridad y del hash de reportes semanales; ver `docs/integridad.md`.
 - **Acceso de administración**: si el administrador olvidó su contraseña, desde la pantalla de acceso de la empresa puede usar **¿Olvidaste tu contraseña?**. Se envía a su correo registrado un enlace de un solo uso que caduca en `PASSWORD_RESET_MINUTES` minutos; al guardar la nueva contraseña se cierran sus sesiones abiertas. La plataforma también puede restablecerla desde **Empresas → Administradores → Cambiar contraseña**.
 
@@ -217,7 +218,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, color de marca por empresa, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, jornada ordinaria/extraordinaria, descansos e incidencias, reportes y aceptación, canales, WhatsApp, Telegram, comunicados por Telegram, color de marca por empresa, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 
@@ -331,6 +332,7 @@ tests/                    pruebas automatizadas
 docs/integridad.md        procedimiento de verificación para auditoría
 docs/datos-legales.md      campos legales y su uso en reportes
 docs/dominios-personalizados.md  evaluación de dominios propios y TLS
+docs/jornada.md            jornada, horas extra, descansos e incidencias
 docs/                     cumplimiento y lineamientos internos
 ```
 
@@ -343,6 +345,7 @@ docs/                     cumplimiento y lineamientos internos
 - La empresa no captura credenciales de canal; lo hace la plataforma. Los administradores de empresa se crean, desactivan, reactivan y restablecen desde **Empresas → Administradores** de la plataforma; la cuenta no puede desactivar al último administrador activo. Las cuentas de superadministración se crean, editan, desactivan y reactivan desde la vista Superadministradores de la plataforma.
 - El logo, el nombre corto y el color de marca de cada empresa se configuran desde Plataforma; la cuenta de administración de la empresa no los edita.
 - El aviso de privacidad usa los datos legales capturados por empresa; no hay editor de texto libre ni contrato de encargado.
+- La jornada clasifica horas y descansos para revisión; no calcula montos de nómina. Los topes predeterminados deben validarse con el área legal antes de usarse en producción.
 - No hay Row-Level Security en PostgreSQL; el aislamiento es por `company_id`, sesiones y pruebas de aplicación.
 - Solo hay subdominios por empresa; no hay dominios personalizados habilitados. La evaluación técnica y comercial está en `docs/dominios-personalizados.md`.
 - No hay monitoreo, métricas ni alertas integradas, ni cola de trabajos. Los pollers de Telegram viven en el proceso de la app.
