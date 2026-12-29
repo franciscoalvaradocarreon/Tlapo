@@ -32,6 +32,11 @@
     broadcastBusy: false,
     broadcastGroupId: '',
     employeeGroups: [],
+    groupMemberDraft: [],
+    groupAvailableSelection: [],
+    groupSelectedSelection: [],
+    groupSearch: '',
+    groupTransferMessage: '',
     weekSeq: 0,
     voidPunchId: null,
     regularizePunchId: null,
@@ -1349,16 +1354,146 @@
     await loadTelegramAudience();
   }
 
-  function updateGroupMemberCount() {
-    var count = document.querySelectorAll('#group-members input[type="checkbox"]:checked').length;
-    $('group-members-count').textContent = count + (count === 1 ? ' seleccionado' : ' seleccionados');
+  function sortGroupEmployees(list) {
+    return list.slice().sort(function (a, b) {
+      if (!!a.active !== !!b.active) return a.active ? -1 : 1;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
+    });
   }
 
-  function setAllGroupMembers(checked) {
-    document.querySelectorAll('#group-members input[type="checkbox"]').forEach(function (input) {
-      input.checked = checked;
+  function normalizeGroupSearch(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  }
+
+  function groupEmployeeMatches(employee, query) {
+    var haystack = normalizeGroupSearch([employee.name, employee.code, employee.role].join(' '));
+    return haystack.indexOf(query) >= 0;
+  }
+
+  function groupVisibleAvailableIds() {
+    var draft = new Set((state.groupMemberDraft || []).map(Number));
+    var query = normalizeGroupSearch(state.groupSearch);
+    return (state.employees || []).filter(function (employee) {
+      var id = Number(employee.id);
+      if (draft.has(id)) return false;
+      return !query || groupEmployeeMatches(employee, query);
+    }).map(function (employee) { return Number(employee.id); });
+  }
+
+  function groupPersonHTML(employee, selected) {
+    return '<button class="group-person" type="button" data-group-employee="' + employee.id + '"' +
+      ' role="option" aria-selected="' + (selected ? 'true' : 'false') + '" title="Doble clic para mover">' +
+      '<span class="group-person-name">' + escapeHtml(employee.name) + '</span>' +
+      '<span class="group-person-meta">' + escapeHtml(employee.code) +
+        (employee.role ? ' · ' + escapeHtml(employee.role) : '') +
+        (employee.active ? '' : ' · inactivo') + '</span>' +
+      '</button>';
+  }
+
+  function updateGroupTransferActions() {
+    var availableSelection = state.groupAvailableSelection || [];
+    var selectedSelection = state.groupSelectedSelection || [];
+    var visibleAvailable = groupVisibleAvailableIds();
+    $('group-add-selected').disabled = !availableSelection.length;
+    $('group-remove-selected').disabled = !selectedSelection.length;
+    $('group-add-all').disabled = !visibleAvailable.length;
+    $('group-remove-all').disabled = !(state.groupMemberDraft || []).length;
+    $('group-add-all').textContent = normalizeGroupSearch(state.groupSearch) ? 'Pasar visibles →' : 'Pasar todos →';
+    var totalSelected = availableSelection.length + selectedSelection.length;
+    $('group-transfer-status').textContent = state.groupTransferMessage ||
+      (totalSelected ? totalSelected + (totalSelected === 1 ? ' seleccionado' : ' seleccionados') : '');
+  }
+
+  function renderGroupTransfer() {
+    var draft = new Set((state.groupMemberDraft || []).map(Number));
+    var query = normalizeGroupSearch(state.groupSearch);
+    var all = sortGroupEmployees(state.employees || []);
+    var availableAll = all.filter(function (employee) { return !draft.has(Number(employee.id)); });
+    var available = availableAll.filter(function (employee) {
+      return !query || groupEmployeeMatches(employee, query);
     });
-    updateGroupMemberCount();
+    var selected = all.filter(function (employee) { return draft.has(Number(employee.id)); });
+    state.groupAvailableSelection = (state.groupAvailableSelection || []).filter(function (id) {
+      return available.some(function (employee) { return Number(employee.id) === Number(id); });
+    });
+    state.groupSelectedSelection = (state.groupSelectedSelection || []).filter(function (id) {
+      return selected.some(function (employee) { return Number(employee.id) === Number(id); });
+    });
+    var availableHtml = available.length
+      ? available.map(function (employee) {
+        return groupPersonHTML(employee, state.groupAvailableSelection.indexOf(Number(employee.id)) >= 0);
+      }).join('')
+      : '<p class="group-list-empty">' + (all.length === 0
+        ? 'No hay empleados. Puedes crear el grupo vacío y agregar miembros después.'
+        : query
+          ? 'Ningún empleado coincide con la búsqueda.'
+          : 'Todos los empleados ya están en el grupo.') + '</p>';
+    var selectedHtml = selected.length
+      ? selected.map(function (employee) {
+        return groupPersonHTML(employee, state.groupSelectedSelection.indexOf(Number(employee.id)) >= 0);
+      }).join('')
+      : '<p class="group-list-empty">' + (all.length
+        ? 'El grupo está vacío. Mueve personas desde la caja izquierda.'
+        : 'No hay empleados registrados.') + '</p>';
+    $('group-available').innerHTML = availableHtml;
+    $('group-selected').innerHTML = selectedHtml;
+    $('group-available-count').textContent = query
+      ? available.length + ' de ' + availableAll.length
+      : String(availableAll.length);
+    $('group-selected-count').textContent = String(selected.length);
+    $('group-members-count').textContent = selected.length +
+      (selected.length === 1 ? ' empleado en el grupo' : ' empleados en el grupo');
+    updateGroupTransferActions();
+  }
+
+  function toggleGroupSelection(side, employeeId) {
+    var list = side === 'available' ? state.groupAvailableSelection : state.groupSelectedSelection;
+    var id = Number(employeeId);
+    var index = list.indexOf(id);
+    if (index >= 0) list.splice(index, 1);
+    else list.push(id);
+    state.groupTransferMessage = '';
+    var listElement = $(side === 'available' ? 'group-available' : 'group-selected');
+    var button = listElement ? listElement.querySelector('[data-group-employee="' + id + '"]') : null;
+    if (button) button.setAttribute('aria-selected', index >= 0 ? 'false' : 'true');
+    updateGroupTransferActions();
+  }
+
+  function moveGroupEmployees(employeeIds, direction) {
+    var draft = new Set((state.groupMemberDraft || []).map(Number));
+    var moved = 0;
+    (employeeIds || []).forEach(function (rawId) {
+      var id = Number(rawId);
+      if (direction === 'add') {
+        if (!draft.has(id)) {
+          draft.add(id);
+          moved += 1;
+        }
+      } else if (draft.has(id)) {
+        draft.delete(id);
+        moved += 1;
+      }
+    });
+    if (!moved) return;
+    state.groupMemberDraft = Array.from(draft);
+    state.groupAvailableSelection = [];
+    state.groupSelectedSelection = [];
+    state.groupTransferMessage = direction === 'add'
+      ? 'Se agregaron ' + moved + (moved === 1 ? ' empleado' : ' empleados') + ' al grupo'
+      : 'Se quitaron ' + moved + (moved === 1 ? ' empleado' : ' empleados') + ' del grupo';
+    renderGroupTransfer();
+  }
+
+  function onGroupPersonClick(side, event) {
+    var item = event.target.closest('[data-group-employee]');
+    if (!item || event.detail > 1) return;
+    toggleGroupSelection(side, item.dataset.groupEmployee);
+  }
+
+  function onGroupPersonDoubleClick(side, event) {
+    var item = event.target.closest('[data-group-employee]');
+    if (!item) return;
+    moveGroupEmployees([Number(item.dataset.groupEmployee)], side === 'available' ? 'add' : 'remove');
   }
 
   async function openGroupDialog(group) {
@@ -1367,21 +1502,13 @@
     $('group-dialog-title').textContent = editing ? 'Editar grupo' : 'Nuevo grupo';
     $('group-id').value = editing ? group.id : '';
     $('group-name').value = editing ? group.name : '';
-    var selected = (editing ? (group.memberIds || []) : []).map(Number);
-    var members = (state.employees || []).slice();
-    $('group-members').innerHTML = members.length
-      ? members.map(function (employee) {
-        return '<label class="group-member" for="group-member-' + employee.id + '">' +
-          '<input type="checkbox" id="group-member-' + employee.id + '" value="' + employee.id + '"' +
-            (selected.indexOf(Number(employee.id)) >= 0 ? ' checked' : '') + '>' +
-          '<span>' + escapeHtml(employee.name) +
-            '<span class="cell-sub">' + escapeHtml(employee.code) +
-            (employee.role ? ' · ' + escapeHtml(employee.role) : '') +
-            (employee.active ? '' : ' · inactivo') + '</span>' +
-          '</span></label>';
-      }).join('')
-      : '<p class="empty">No hay empleados. Puedes crear el grupo vacío y agregar miembros después.</p>';
-    updateGroupMemberCount();
+    state.groupMemberDraft = (editing ? (group.memberIds || []) : []).map(Number);
+    state.groupAvailableSelection = [];
+    state.groupSelectedSelection = [];
+    state.groupSearch = '';
+    state.groupTransferMessage = '';
+    $('group-search').value = '';
+    renderGroupTransfer();
     setError('group-error', '');
     openDialog('group-dialog');
   }
@@ -1392,8 +1519,7 @@
     var editing = !!id;
     var name = $('group-name').value.trim();
     if (!name) return setError('group-error', 'Indica el nombre del grupo');
-    var employeeIds = Array.from(document.querySelectorAll('#group-members input[type="checkbox"]:checked'))
-      .map(function (input) { return Number(input.value); });
+    var employeeIds = (state.groupMemberDraft || []).map(Number).sort(function (a, b) { return a - b; });
     var saveButton = $('group-save');
     saveButton.disabled = true;
     setError('group-error', '');
@@ -2829,9 +2955,35 @@
     });
     $('add-group-btn').addEventListener('click', function () { openGroupDialog(null); });
     $('group-form').addEventListener('submit', saveEmployeeGroup);
-    $('group-members').addEventListener('change', updateGroupMemberCount);
-    $('group-select-all').addEventListener('click', function () { setAllGroupMembers(true); });
-    $('group-clear-members').addEventListener('click', function () { setAllGroupMembers(false); });
+    $('group-search').addEventListener('input', function () {
+      state.groupSearch = $('group-search').value;
+      state.groupTransferMessage = '';
+      renderGroupTransfer();
+    });
+    $('group-available').addEventListener('click', function (event) {
+      onGroupPersonClick('available', event);
+    });
+    $('group-available').addEventListener('dblclick', function (event) {
+      onGroupPersonDoubleClick('available', event);
+    });
+    $('group-selected').addEventListener('click', function (event) {
+      onGroupPersonClick('selected', event);
+    });
+    $('group-selected').addEventListener('dblclick', function (event) {
+      onGroupPersonDoubleClick('selected', event);
+    });
+    $('group-add-selected').addEventListener('click', function () {
+      moveGroupEmployees((state.groupAvailableSelection || []).slice(), 'add');
+    });
+    $('group-add-all').addEventListener('click', function () {
+      moveGroupEmployees(groupVisibleAvailableIds(), 'add');
+    });
+    $('group-remove-selected').addEventListener('click', function () {
+      moveGroupEmployees((state.groupSelectedSelection || []).slice(), 'remove');
+    });
+    $('group-remove-all').addEventListener('click', function () {
+      moveGroupEmployees((state.groupMemberDraft || []).slice(), 'remove');
+    });
     $('groups-table').addEventListener('click', function (event) {
       var editButton = event.target.closest('[data-edit-group]');
       if (editButton) {

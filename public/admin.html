@@ -1056,17 +1056,38 @@
           <input class="input" id="group-name" maxlength="80" autocomplete="off" placeholder="Ej. Operaciones" required>
         </label>
         <div class="field">
-          <div class="group-members-head">
-            <span class="field-label">Empleados del grupo</span>
-            <div class="group-members-actions">
-              <button class="row-action" id="group-select-all" type="button">Todos</button>
-              <button class="row-action" id="group-clear-members" type="button">Ninguno</button>
+          <div class="group-transfer" id="group-transfer">
+            <div class="group-transfer-pane">
+              <div class="group-transfer-head">
+                <span class="field-label">Todos los empleados</span>
+                <span class="group-transfer-count" id="group-available-count">0</span>
+              </div>
+              <label class="group-transfer-search">
+                <input class="input" id="group-search" type="search" placeholder="Buscar por nombre, código o puesto" aria-label="Buscar empleados disponibles" autocomplete="off">
+              </label>
+              <div class="group-list" id="group-available" role="listbox" aria-label="Empleados disponibles" aria-multiselectable="true"></div>
+            </div>
+            <div class="group-transfer-controls" role="group" aria-label="Mover empleados entre cajas">
+              <button class="btn btn-sm" id="group-add-all" type="button">Pasar todos →</button>
+              <button class="btn btn-sm" id="group-add-selected" type="button">Agregar →</button>
+              <button class="btn btn-sm" id="group-remove-selected" type="button">← Quitar</button>
+              <button class="btn btn-sm" id="group-remove-all" type="button">← Quitar todos</button>
+            </div>
+            <div class="group-transfer-pane">
+              <div class="group-transfer-head">
+                <span class="field-label">En este grupo</span>
+                <span class="group-transfer-count" id="group-selected-count">0</span>
+              </div>
+              <p class="field-hint group-transfer-note">La lista que se guardará en el grupo</p>
+              <div class="group-list" id="group-selected" role="listbox" aria-label="Empleados en este grupo" aria-multiselectable="true"></div>
             </div>
           </div>
-          <div class="group-members" id="group-members"></div>
-          <span class="field-hint" id="group-members-count">0 seleccionados</span>
+          <div class="group-transfer-footer">
+            <span class="field-hint" id="group-members-count">0 empleados en el grupo</span>
+            <span class="field-hint" id="group-transfer-status" role="status" aria-live="polite"></span>
+          </div>
         </div>
-        <p class="field-hint">Un empleado puede pertenecer a varios grupos. El envío solo alcanza a quienes estén activos y tengan Telegram vinculado.</p>
+        <p class="field-hint">Selecciona una o varias personas y usa las flechas; con doble clic mueves a una persona. Un empleado puede pertenecer a varios grupos y solo recibirán comunicados quienes estén activos y tengan Telegram vinculado.</p>
         <p class="form-error" id="group-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
