@@ -604,7 +604,8 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .notice.is-error { border-left-color: var(--accent-strong); color: var(--accent-strong); }
 .alternative-fields { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-2); }
 .workday-days { display: flex; flex-wrap: wrap; gap: 8px 14px; }
-.modal-inline-actions { margin-top: 12px; }
+.modal-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#shifts-dialog { width: min(96vw, 820px); max-height: 92vh; overflow-y: auto; }
 .subtable-title { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
 .report-advisories { margin-top: 12px; }
 .report-advisories ul { margin: 8px 0 0; padding-left: 18px; }

@@ -556,8 +556,14 @@
           overtimeLabel = RC.time.formatHours(pair.overtimeMs) +
             '<span class="cell-sub">' + extraParts.join(' · ') + '</span>';
         }
+        var shiftLabel = pair.shiftName
+          ? RC.escapeHtml(pair.shiftName) + '<span class="cell-sub">' +
+            RC.escapeHtml(pair.shiftStartTime + '–' + pair.shiftEndTime) + '</span>'
+          : 'Jornada general<span class="cell-sub">' +
+            RC.escapeHtml((report.workdayPolicy.startTime || '09:00') + '–' + (report.workdayPolicy.endTime || '18:00')) + '</span>';
         return '<tr>' +
           '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
+          '<td>' + shiftLabel + '</td>' +
           '<td class="tbl-time">' + inTimeHtml + '</td>' +
           '<td class="' + (pair.open ? 'tbl-time status open' : 'tbl-time') + '">' + outTimeHtml + '</td>' +
           '<td class="num">' + breakLabel + '</td>' +
@@ -567,7 +573,7 @@
           '</tr>';
       }).join('');
       content += '<table class="data-table">' +
-        '<thead><tr><th scope="col">Día</th><th scope="col">Entrada</th><th scope="col">Salida</th>' +
+        '<thead><tr><th scope="col">Día</th><th scope="col">Turno</th><th scope="col">Entrada</th><th scope="col">Salida</th>' +
         '<th scope="col" class="num">Descanso</th><th scope="col" class="num">Ordinarias</th>' +
         '<th scope="col" class="num">Extra</th><th scope="col" class="num">Total</th></tr></thead>' +
         '<tbody>' + rows + '</tbody></table>';

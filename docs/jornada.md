@@ -24,6 +24,20 @@ Se configura en **Administración → Asistencia → Jornada**, eligiendo el ám
 
 Los valores predeterminados son una configuración inicial editable, no una declaración de cumplimiento. El área laboral debe validar los topes, el horario, los días laborables y la política de descansos antes de usar el sistema en producción.
 
+### Turnos y rotación mensual
+
+En **Administración → Asistencia → Jornada → Turnos y rotación** se puede definir un catálogo de turnos y asignar rotaciones mensuales:
+
+- Cada turno tiene nombre, hora de inicio, hora de fin, días laborables, horas ordinarias del turno, orden y estado. Si la hora de fin es menor que la de inicio, el turno cruza medianoche.
+- El ciclo de una rotación usa **todos los turnos activos en el orden indicado**; por ejemplo, `Turno 1 → Turno 2 → Turno 3` o `Turno 1 → Turno 2`.
+- La asignación tiene un **mes de vigencia** y un **turno inicial**. El sistema calcula el turno de cada mes rotando el ciclo: si el ancla es enero de 2026 con Turno 1 y el ciclo tiene tres turnos, enero es Turno 1, febrero Turno 2, marzo Turno 3 y abril vuelve a Turno 1.
+- Para un empleado, se usa la asignación con el mes de vigencia más reciente que no sea posterior al mes de la fecha de la jornada. Se pueden crear asignaciones nuevas desde un mes posterior sin reescribir los meses anteriores.
+- La asignación guarda una copia del patrón de turnos (nombre, horario, días y horas ordinarias). Modificar o eliminar un turno del catálogo no reescribe las rotaciones ya asignadas; los cambios del catálogo aplican a rotaciones nuevas. Para cambiar un ciclo a partir de un mes, se asigna una nueva rotación con ese mes de vigencia.
+- El turno se decide por la **fecha local de inicio**: un Turno 3 que empieza el 31 de enero a las 22:00 y termina el 1 de febrero a las 06:00 pertenece al 31 de enero y se calcula con Turno 3.
+- Para los días con turno, su horario, días laborables y horas ordinarias del turno sustituyen esos campos de la jornada general; los topes semanales de horas ordinarias, dobles/triples y los avisos siguen saliendo de la jornada efectiva del empleado. Sin turno asignado se usa la jornada configurada por empleado, centro o empresa.
+
+Las rotaciones se guardan con auditoría (`shift.rotation.created`, `shift.rotation.updated`, `shift.rotation.deleted`). El turno efectivo de cada jornada se incluye en el hash del reporte y en la aceptación.
+
 Cada guardado, incluida la configuración por centro o empleado y su restablecimiento a la herencia, queda en la bitácora con la acción `workday.policy.updated`. Un empleado debe tener `site_id` para heredar la jornada del centro.
 
 ## 2. Clasificación del tiempo
@@ -55,11 +69,12 @@ Las incidencias viven en `incidents` y `incident_types`, separadas de las marcas
 ## 5. Mi semana, reportes y aceptación
 
 - **Mi semana** muestra por jornada: descanso restado, horas ordinarias, horas extraordinarias con desglose doble/triple y total trabajado después de descansos. También muestra incidencias y advertencias de la semana.
-- El reporte administrativo usa las mismas cifras por empleado y por jornada, y las pestañas **Descansos** e **Incidencias** listan los registros de la semana.
+- **Mi semana** muestra además el turno asignado y su horario de referencia en cada jornada; si no hay turno asignado, indica la jornada general.
+- El reporte administrativo usa las mismas cifras por empleado y por jornada, y las pestañas **Descansos** e **Incidencias** listan los registros de la semana. La tabla de jornadas incluye el turno y su horario.
 - El hash del reporte y la aceptación incluyen la política efectiva, los descansos, las incidencias con su rango, los totales y las clasificaciones. Si cambia cualquiera de ellos después de aceptar, la aceptación queda **No vigente** y se debe revisar y aceptar de nuevo.
 - Para no invalidar aceptaciones anteriores sin motivo, mientras la empresa no haya configurado una política explícita ni existan descansos o incidencias en la semana, el hash conserva el formato anterior. En cuanto se usa cualquiera de estas funciones, el hash incorpora el desglose completo.
 - En el servidor, `/api/admin/week` y `/api/me/report` incluyen `summary`, `workdayPolicy`, `workdayPolicySource`, `warnings`, `breaks`, `incidents` y las cifras por jornada.
-- Las exportaciones CSV existentes añaden horas ordinarias, extraordinarias dobles/triples, descanso e incidencias; el detalle de marcas asigna el tipo de incidencia a cada fecha del rango. Se añadieron dos exportaciones dedicadas: `?type=breaks` y `?type=incidents` (con fecha inicial y fecha final).
+- Las exportaciones CSV existentes añaden horas ordinarias, extraordinarias dobles/triples, descanso e incidencias; el resumen incluye los turnos usados en la semana y el detalle de marcas incluye **Turno** y **Horario del turno**. Se añadieron dos exportaciones dedicadas: `?type=breaks` y `?type=incidents` (con fecha inicial y fecha final).
 
 ## 6. Permisos y límites
 

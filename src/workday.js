@@ -111,7 +111,7 @@ function hoursText(ms) {
 }
 
 function classifyWeek(input) {
-  const { pairs, breaks = [], policy } = input;
+  const { pairs, breaks = [], policy, dayShifts = {} } = input;
   const dailyOrdinaryMs = policy.dailyOrdinaryMinutes * 60000;
   const weeklyOrdinaryMs = policy.weeklyOrdinaryMinutes * 60000;
   const doubleCapMs = policy.doubleOvertimeWeeklyMinutes * 60000;
@@ -133,8 +133,12 @@ function classifyWeek(input) {
       }
       const grossMs = open ? 0 : Math.max(0, pair.outAt - pair.inAt);
       const workedMs = open ? 0 : Math.max(0, grossMs - breakMs);
-      const scheduledDay = policy.workdays.includes(isoWeekday(pair.dateKey));
-      const dailyCapacity = scheduledDay ? Math.min(dailyOrdinaryMs, remainingWeeklyOrdinary) : 0;
+      const shift = dayShifts[pair.dateKey] || null;
+      const scheduledDay = (shift ? shift.workdays : policy.workdays).includes(isoWeekday(pair.dateKey));
+      const dayOrdinaryMs = shift && Number.isFinite(shift.dailyOrdinaryMinutes)
+        ? shift.dailyOrdinaryMinutes * 60000
+        : dailyOrdinaryMs;
+      const dailyCapacity = scheduledDay ? Math.min(dayOrdinaryMs, remainingWeeklyOrdinary) : 0;
       const ordinaryMs = Math.min(workedMs, dailyCapacity);
       remainingWeeklyOrdinary -= ordinaryMs;
       const overtimeMs = workedMs - ordinaryMs;

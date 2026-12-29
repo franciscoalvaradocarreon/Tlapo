@@ -26,6 +26,8 @@ const RLS_TABLES = [
   'punches',
   'sessions',
   'settings',
+  'shift_rotations',
+  'shifts',
   'workday_breaks',
   'sites',
   'telegram_links',
@@ -303,6 +305,37 @@ CREATE INDEX IF NOT EXISTS idx_incidents_company_date ON incidents(company_id, d
 CREATE INDEX IF NOT EXISTS idx_incidents_employee_date ON incidents(company_id, employee_id, date_key);
 ALTER TABLE incidents ADD COLUMN IF NOT EXISTS end_date_key TEXT;
 UPDATE incidents SET end_date_key = date_key WHERE end_date_key IS NULL;
+
+CREATE TABLE IF NOT EXISTS shifts (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  workdays TEXT NOT NULL,
+  daily_ordinary_minutes INTEGER NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  UNIQUE (company_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_shifts_company_name ON shifts(company_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_shifts_company ON shifts(company_id, active, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS shift_rotations (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  effective_from_month TEXT NOT NULL,
+  pattern TEXT NOT NULL,
+  created_by BIGINT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (company_id, employee_id, effective_from_month),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_shift_rotations_employee ON shift_rotations(company_id, employee_id, effective_from_month);
 
 CREATE TABLE IF NOT EXISTS acceptances (
   id BIGSERIAL PRIMARY KEY,

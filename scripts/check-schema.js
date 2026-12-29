@@ -21,6 +21,8 @@ const expectedTables = [
   'punch_regularizations',
   'sessions',
   'settings',
+  'shift_rotations',
+  'shifts',
   'sites',
   'telegram_links',
   'telegram_locations',

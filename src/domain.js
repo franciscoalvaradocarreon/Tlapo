@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const time = require('./time');
 const integrity = require('./integrity');
 const workday = require('./workday');
+const shifts = require('./shifts');
 
 const DAY_MS = 86400000;
 
@@ -514,6 +515,9 @@ async function buildWeekReport(db, options) {
     regularizedIds = new Set(rows.map((row) => row.punch_id));
   }
   const allPairs = pairPunches(allActive);
+  const rotationRows = await db.prepare(
+    'SELECT * FROM shift_rotations WHERE company_id = ? AND employee_id = ? ORDER BY effective_from_month ASC, id ASC'
+  ).all(companyId, employeeId);
 
   const inWeek = (pair) => {
     const key = time.dateKey(pair.in.at, tz);
@@ -522,6 +526,7 @@ async function buildWeekReport(db, options) {
 
   const rawPairs = allPairs.filter(inWeek).map((pair) => {
     const dateKeyValue = time.dateKey(pair.in.at, tz);
+    const shift = shifts.resolveRotationShift(rotationRows, dateKeyValue);
     return {
       inId: pair.in.id,
       outId: pair.out ? pair.out.id : null,
@@ -541,7 +546,14 @@ async function buildWeekReport(db, options) {
       inLocationKind: pair.in.location_kind || 'unknown',
       inLocationLabel: pair.in.location_label || null,
       outLocationKind: pair.out ? (pair.out.location_kind || 'unknown') : null,
-      outLocationLabel: pair.out ? (pair.out.location_label || null) : null
+      outLocationLabel: pair.out ? (pair.out.location_label || null) : null,
+      shiftId: shift ? shift.shiftId : null,
+      shiftName: shift ? shift.name : null,
+      shiftStartTime: shift ? shift.startTime : null,
+      shiftEndTime: shift ? shift.endTime : null,
+      shiftWorkdays: shift ? shift.workdays : null,
+      shiftDailyOrdinaryMinutes: shift ? shift.dailyOrdinaryMinutes : null,
+      shiftEffectiveFromMonth: shift ? shift.effectiveFromMonth : null
     };
   });
 
@@ -561,10 +573,20 @@ async function buildWeekReport(db, options) {
     ORDER BY i.date_key ASC, i.id ASC
   `).all(companyId, employeeId, weekEnd, weekStart);
   const workdayConfig = await resolveEmployeeWorkday(db, companyId, employee);
+  const dayShifts = {};
+  for (const pair of rawPairs) {
+    if (pair.shiftId) {
+      dayShifts[pair.dateKey] = {
+        workdays: pair.shiftWorkdays,
+        dailyOrdinaryMinutes: pair.shiftDailyOrdinaryMinutes
+      };
+    }
+  }
   const classified = workday.classifyWeek({
     pairs: rawPairs,
     breaks: breakRows.map((row) => ({ startAt: row.start_at, endAt: row.end_at })),
-    policy: workdayConfig.policy
+    policy: workdayConfig.policy,
+    dayShifts
   });
   const pairs = classified.pairs;
   const summary = classified.summary;
@@ -604,7 +626,8 @@ async function buildWeekReport(db, options) {
       outLocationKind: pair.outLocationKind
     }))
   };
-  if (workdayConfig.source !== 'default' || breakRows.length > 0 || incidentRows.length > 0) {
+  if (workdayConfig.source !== 'default' || breakRows.length > 0 || incidentRows.length > 0 ||
+      pairs.some((pair) => !!pair.shiftId)) {
     canonicalData.workdayPolicy = workdayConfig.policy;
     canonicalData.summary = summary;
     canonicalData.breaks = breakRows.map((row) => ({
@@ -626,19 +649,30 @@ async function buildWeekReport(db, options) {
       if (row.end_date_key && row.end_date_key !== row.date_key) item.endDateKey = row.end_date_key;
       return item;
     });
-    canonicalData.pairs = pairs.map((pair) => ({
-      inId: pair.inId,
-      outId: pair.outId,
-      inAt: pair.inAt,
-      outAt: pair.outAt,
-      inLocationKind: pair.inLocationKind,
-      outLocationKind: pair.outLocationKind,
-      breakMs: pair.breakMs,
-      ordinaryMs: pair.ordinaryMs,
-      overtimeMs: pair.overtimeMs,
-      overtimeDoubleMs: pair.overtimeDoubleMs,
-      overtimeTripleMs: pair.overtimeTripleMs
-    }));
+    canonicalData.pairs = pairs.map((pair) => {
+      const item = {
+        inId: pair.inId,
+        outId: pair.outId,
+        inAt: pair.inAt,
+        outAt: pair.outAt,
+        inLocationKind: pair.inLocationKind,
+        outLocationKind: pair.outLocationKind,
+        breakMs: pair.breakMs,
+        ordinaryMs: pair.ordinaryMs,
+        overtimeMs: pair.overtimeMs,
+        overtimeDoubleMs: pair.overtimeDoubleMs,
+        overtimeTripleMs: pair.overtimeTripleMs
+      };
+      if (pair.shiftId) {
+        item.shiftId = pair.shiftId;
+        item.shiftName = pair.shiftName;
+        item.shiftStartTime = pair.shiftStartTime;
+        item.shiftEndTime = pair.shiftEndTime;
+        item.shiftWorkdays = pair.shiftWorkdays;
+        item.shiftDailyOrdinaryMinutes = pair.shiftDailyOrdinaryMinutes;
+      }
+      return item;
+    });
   }
   const canonical = JSON.stringify(canonicalData);
   const hash = crypto.createHash('sha256').update(canonical).digest('hex');

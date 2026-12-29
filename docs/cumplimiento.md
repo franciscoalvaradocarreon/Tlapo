@@ -84,6 +84,7 @@ Cuando se publiquen las disposiciones generales, revisa al menos:
 
 - **Hora del servidor** en todas las marcas; la hora del dispositivo no es la fuente de verdad.
 - **Registro inmutable:** anulaciones con motivo, altas manuales justificadas y bitácora de cada movimiento.
+- **Turnos y rotación mensual:** catálogo de turnos y asignaciones con vigencia mensual; un turno que cruza medianoche se atribuye a su fecha local de inicio. El turno es una clasificación operativa y no sustituye la interpretación legal de jornada nocturna o mixta ni el cálculo de nómina.
 - **Geolocalización solo al marcar**, con geocercas configurables, con opción de exigirla para app y canales de mensajería activos, y etiqueta de kiosco para equipos de la empresa.
 - **Sin biometría** por defecto; el PIN y el teléfono registrado son factores de identificación.
 - **Aviso de privacidad por empresa:** la plantilla incluida en `public/privacidad.html` se llena con los datos legales capturados al crear o editar la empresa en Plataforma (razón social, domicilio, responsable o área y contacto). El texto completo sigue siendo una plantilla y el contrato de encargado del tratamiento está pendiente.

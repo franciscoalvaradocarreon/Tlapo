@@ -209,7 +209,7 @@ test('registro alternativo: regularización conserva el original y reportes y ex
     const summaryLines = response.text.split(/\r?\n/);
     const summaryRow = summaryLines.find((line) => line.startsWith(week + ';') && line.includes(';Ana Ruiz;'));
     assert.ok(summaryRow, 'debe existir la fila de resumen del empleado');
-    assert.equal(summaryRow.endsWith(';2;1;1;1.00;0.00;0.00;0.00;0.00;0;0'), true, summaryRow);
+    assert.equal(summaryRow.endsWith(';2;1;1;1.00;0.00;0.00;0.00;0.00;0;0;'), true, summaryRow);
 
     response = await admin.post('/api/admin/punches/' + outPunch.id + '/regularize', {
       note: 'Sistema restablecido; salida confirmada.'
@@ -221,7 +221,7 @@ test('registro alternativo: regularización conserva el original y reportes y ex
     assert.equal(finalReport.pairs[0].outAlternativeRegularized, true);
     response = await admin.get('/api/admin/export?type=summary&week=' + week);
     const finalSummaryRow = response.text.split(/\r?\n/).find((line) => line.startsWith(week + ';') && line.includes(';Ana Ruiz;'));
-    assert.equal(finalSummaryRow.endsWith(';2;0;2;1.00;0.00;0.00;0.00;0.00;0;0'), true, finalSummaryRow);
+    assert.equal(finalSummaryRow.endsWith(';2;0;2;1.00;0.00;0.00;0.00;0.00;0;0;'), true, finalSummaryRow);
 
     response = await admin.get('/api/admin/audit?limit=100');
     const regularizedEntries = response.data.entries.filter((entry) => entry.action === 'punch.alternative_regularized');

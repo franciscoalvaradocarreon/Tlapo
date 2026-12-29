@@ -596,12 +596,121 @@
         <p class="field-hint">Los descansos capturados se restan antes de clasificar el tiempo. Las horas extra se muestran como dobles hasta el límite semanal configurado y triples en el exceso; el aviso diario señala posibles excesos. Confirma estos topes con tu asesor laboral antes de usarlos en producción.</p>
         <div class="modal-inline-actions">
           <button class="btn btn-sm" id="workday-clear" type="button">Quitar configuración propia</button>
+          <button class="btn btn-sm" id="open-shifts-btn" type="button">Turnos y rotación…</button>
         </div>
         <p class="form-error" id="workday-error" role="alert" hidden></p>
       </div>
       <div class="modal-foot">
         <button class="btn" type="button" data-close>Cancelar</button>
         <button class="btn btn-primary" id="workday-save" type="submit">Guardar jornada</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="shifts-dialog" aria-labelledby="shifts-dialog-title">
+    <div class="modal-head">
+      <h2 id="shifts-dialog-title">Turnos y rotación mensual</h2>
+      <p>Define los turnos activos y asigna a cada empleado el ciclo mensual que le corresponde.</p>
+    </div>
+    <div class="modal-body">
+      <header class="card-head">
+        <div>
+          <h3 class="subtable-title" id="shifts-list-title">Turnos</h3>
+          <p class="card-sub">El ciclo usa todos los turnos activos en el orden indicado.</p>
+        </div>
+        <button class="btn btn-sm" id="add-shift-btn" type="button">Agregar turno</button>
+      </header>
+      <div class="table-wrap" id="shifts-table"></div>
+      <p class="field-hint">Los cambios al catálogo aplican a rotaciones nuevas; las rotaciones ya asignadas conservan una copia de su horario y sus nombres. Los turnos inactivos no se incluyen en ciclos nuevos.</p>
+
+      <h3 class="subtable-title">Asignar rotación mensual</h3>
+      <form id="rotation-form" novalidate>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="rotation-employee">
+            <span class="field-label">Empleado</span>
+            <select class="select" id="rotation-employee"></select>
+          </label>
+          <label class="field" for="rotation-month">
+            <span class="field-label">Vigente desde el mes</span>
+            <input class="input" id="rotation-month" type="month" required>
+          </label>
+          <label class="field" for="rotation-start-shift">
+            <span class="field-label">Turno en ese mes</span>
+            <select class="select" id="rotation-start-shift"></select>
+          </label>
+        </div>
+        <p class="field-hint" id="rotation-preview"></p>
+        <p class="form-error" id="rotation-error" role="alert" hidden></p>
+        <div class="modal-inline-actions">
+          <button class="btn btn-primary" id="rotation-save" type="submit">Asignar rotación</button>
+        </div>
+      </form>
+
+      <h3 class="subtable-title">Rotaciones asignadas</h3>
+      <div class="table-wrap" id="rotations-table"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cerrar</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="shift-edit-dialog" aria-labelledby="shift-dialog-title">
+    <form id="shift-form" novalidate>
+      <div class="modal-head">
+        <h2 id="shift-dialog-title">Nuevo turno</h2>
+        <p>Define el horario y las horas ordinarias de un turno.</p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="shift-id">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="shift-name">
+            <span class="field-label">Nombre del turno</span>
+            <input class="input" id="shift-name" maxlength="60" autocomplete="off" placeholder="Ej. Turno 1" required>
+          </label>
+          <label class="field" for="shift-sort-order">
+            <span class="field-label">Orden en la rotación</span>
+            <input class="input" id="shift-sort-order" type="number" min="0" max="999" step="1" autocomplete="off" required>
+          </label>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="shift-start">
+            <span class="field-label">Inicio</span>
+            <input class="input" id="shift-start" type="time" required>
+          </label>
+          <label class="field" for="shift-end">
+            <span class="field-label">Fin</span>
+            <input class="input" id="shift-end" type="time" required>
+          </label>
+          <label class="field" for="shift-daily-hours">
+            <span class="field-label">Horas ordinarias del turno</span>
+            <input class="input" id="shift-daily-hours" type="number" min="0.25" max="24" step="0.25" required>
+          </label>
+        </div>
+        <div class="field">
+          <span class="field-label">Días laborables del turno</span>
+          <div class="workday-days">
+            <label class="checkbox-line" for="shift-day-1"><input type="checkbox" id="shift-day-1"><span>Lun</span></label>
+            <label class="checkbox-line" for="shift-day-2"><input type="checkbox" id="shift-day-2"><span>Mar</span></label>
+            <label class="checkbox-line" for="shift-day-3"><input type="checkbox" id="shift-day-3"><span>Mié</span></label>
+            <label class="checkbox-line" for="shift-day-4"><input type="checkbox" id="shift-day-4"><span>Jue</span></label>
+            <label class="checkbox-line" for="shift-day-5"><input type="checkbox" id="shift-day-5"><span>Vie</span></label>
+            <label class="checkbox-line" for="shift-day-6"><input type="checkbox" id="shift-day-6"><span>Sáb</span></label>
+            <label class="checkbox-line" for="shift-day-7"><input type="checkbox" id="shift-day-7"><span>Dom</span></label>
+          </div>
+        </div>
+        <label class="field checkbox-field" for="shift-active">
+          <span class="field-label">Estado</span>
+          <span class="checkbox-line">
+            <input type="checkbox" id="shift-active">
+            <span>Turno activo</span>
+          </span>
+        </label>
+        <p class="field-hint">Si la hora de fin es menor que la de inicio, el turno cruza medianoche. La rotación se aplica por fecha local de inicio de la jornada y la semana se calcula con los topes generales de jornada.</p>
+        <p class="form-error" id="shift-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="shift-save" type="submit">Guardar turno</button>
       </div>
     </form>
   </dialog>

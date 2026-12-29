@@ -18,6 +18,8 @@
     requireLocation: false,
     workdayConfig: null,
     incidentTypes: null,
+    shifts: [],
+    shiftRotations: [],
     channels: null,
     channelBusy: false,
     telegramAudience: null,
@@ -57,6 +59,12 @@
     'break.deleted': 'Descanso eliminado',
     'incident.created': 'Incidencia agregada',
     'incident.deleted': 'Incidencia eliminada',
+    'shift.created': 'Turno creado',
+    'shift.updated': 'Turno actualizado',
+    'shift.deleted': 'Turno eliminado',
+    'shift.rotation.created': 'Rotación de turnos asignada',
+    'shift.rotation.updated': 'Rotación de turnos actualizada',
+    'shift.rotation.deleted': 'Rotación de turnos eliminada',
     'channel.updated': 'Canal de mensajería actualizado',
     'telegram.broadcast': 'Comunicado enviado por Telegram',
     'telegram.linked': 'Chat de Telegram vinculado',
@@ -482,8 +490,13 @@
           overtimeLabel = RC.time.formatHours(pair.overtimeMs) +
             '<span class="cell-sub">' + extraParts.join(' · ') + '</span>';
         }
+        var shiftLabel = pair.shiftName
+          ? escapeHtml(pair.shiftName) + '<span class="cell-sub">' +
+            escapeHtml(pair.shiftStartTime + '–' + pair.shiftEndTime) + '</span>'
+          : '<span class="muted">—</span>';
         return '<tr>' +
           '<td class="tbl-date">' + RC.time.keyLabel(pair.dateKey) + '</td>' +
+          '<td>' + shiftLabel + '</td>' +
           '<td class="tbl-employee">' + escapeHtml(row.report.employee.name) +
             '<span class="cell-sub">' + escapeHtml(row.report.employee.code) + '</span></td>' +
           '<td class="tbl-time">' + inTimeHtml + '</td>' +
@@ -510,6 +523,7 @@
       wrap.innerHTML = '<table class="data-table">' +
         '<thead><tr>' +
           '<th scope="col">Día</th>' +
+          '<th scope="col">Turno</th>' +
           '<th scope="col">Empleado</th>' +
           '<th scope="col">Entrada</th>' +
           '<th scope="col">Salida</th>' +
@@ -1770,6 +1784,257 @@
     }
   }
 
+  /* ---------- shifts and monthly rotation ---------- */
+
+  function shiftDaysLabel(workdays) {
+    var labels = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    return (workdays || []).map(function (day) { return labels[day]; }).filter(Boolean).join(' · ');
+  }
+
+  function shiftScheduleLabel(shift) {
+    return shift.startTime + '–' + shift.endTime + (shift.overnight ? ' (cruza medianoche)' : '');
+  }
+
+  function rotationPatternLabel(pattern) {
+    return (pattern || []).map(function (item) { return item.name; }).join(' → ');
+  }
+
+  function renderShifts() {
+    var wrap = $('shifts-table');
+    var list = state.shifts || [];
+    if (!list.length) {
+      wrap.innerHTML = '<p class="empty">Aún no hay turnos. Agrega el primero para poder asignar rotaciones.</p>';
+      return;
+    }
+    wrap.innerHTML = '<table class="data-table">' +
+      '<thead><tr><th scope="col">Turno</th><th scope="col">Horario</th><th scope="col">Días</th>' +
+      '<th scope="col" class="num">Horas ord.</th><th scope="col" class="num">Orden</th>' +
+      '<th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody>' +
+      list.map(function (shift) {
+        return '<tr' + (shift.active ? '' : ' class="is-voided"') + '>' +
+          '<td class="tbl-employee">' + escapeHtml(shift.name) + '</td>' +
+          '<td class="tbl-time">' + escapeHtml(shiftScheduleLabel(shift)) + '</td>' +
+          '<td>' + escapeHtml(shiftDaysLabel(shift.workdays)) + '</td>' +
+          '<td class="num">' + RC.time.formatHours(shift.dailyOrdinaryMinutes * 60000) + '</td>' +
+          '<td class="num">' + shift.sortOrder + '</td>' +
+          '<td><span class="status ' + (shift.active ? 'ok' : 'pending') + '">' + (shift.active ? 'Activo' : 'Inactivo') + '</span></td>' +
+          '<td><button class="row-action" type="button" data-edit-shift="' + shift.id + '">Editar</button> ' +
+            '<button class="row-action" type="button" data-remove-shift="' + shift.id + '">Eliminar</button></td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table>';
+  }
+
+  function renderShiftRotations() {
+    var wrap = $('rotations-table');
+    var rotations = state.shiftRotations || [];
+    if (!rotations.length) {
+      wrap.innerHTML = '<p class="empty">Sin rotaciones asignadas.</p>';
+      return;
+    }
+    wrap.innerHTML = '<table class="data-table">' +
+      '<thead><tr><th scope="col">Empleado</th><th scope="col">Vigente desde</th><th scope="col">Ciclo mensual</th>' +
+      '<th scope="col">Acción</th></tr></thead><tbody>' +
+      rotations.map(function (rotation) {
+        return '<tr>' +
+          '<td class="tbl-employee">' + escapeHtml(rotation.employeeName) +
+            '<span class="cell-sub">' + escapeHtml(rotation.employeeCode) + '</span></td>' +
+          '<td class="tbl-time">' + escapeHtml(rotation.effectiveFromMonth.slice(0, 7)) + '</td>' +
+          '<td>' + escapeHtml(rotationPatternLabel(rotation.pattern)) + '</td>' +
+          '<td><button class="row-action" type="button" data-remove-rotation="' + rotation.id + '">Quitar</button></td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table>';
+  }
+
+  function activeShiftsInOrder() {
+    return (state.shifts || []).filter(function (shift) { return shift.active; }).slice()
+      .sort(function (a, b) { return (a.sortOrder - b.sortOrder) || (a.id - b.id); });
+  }
+
+  function updateRotationPreview() {
+    var active = activeShiftsInOrder();
+    var selected = $('rotation-start-shift').value;
+    var startIndex = active.findIndex(function (shift) { return String(shift.id) === String(selected); });
+    var preview = $('rotation-preview');
+    if (!active.length) {
+      preview.textContent = 'No hay turnos activos. Agrega uno para asignar una rotación.';
+      return;
+    }
+    if (active.length === 1) {
+      preview.textContent = active[0].name + ': con un solo turno activo el ciclo no cambia. Agrega otro turno activo para rotar.';
+      return;
+    }
+    if (startIndex < 0) startIndex = 0;
+    var cycle = active.slice(startIndex).concat(active.slice(0, startIndex));
+    preview.textContent = 'Ciclo mensual: ' + cycle.map(function (shift) { return shift.name; }).join(' → ') +
+      '. Se repite cada ' + cycle.length + ' meses.';
+  }
+
+  function updateRotationStartOptions() {
+    var active = activeShiftsInOrder();
+    var select = $('rotation-start-shift');
+    var previous = select.value;
+    select.innerHTML = active.map(function (shift) {
+      return '<option value="' + shift.id + '">' + escapeHtml(shift.name) + '</option>';
+    }).join('');
+    if (previous && active.some(function (shift) { return String(shift.id) === previous; })) {
+      select.value = previous;
+    } else if (active.length) {
+      select.selectedIndex = 0;
+    }
+    updateRotationPreview();
+  }
+
+  async function loadShiftData() {
+    var data = await RC.api.get('/api/admin/shifts');
+    state.shifts = data.shifts || [];
+    state.shiftRotations = data.rotations || [];
+    renderShifts();
+    renderShiftRotations();
+    updateRotationStartOptions();
+  }
+
+  async function openShiftsDialog() {
+    if (!state.employeesLoaded) await loadEmployees();
+    try {
+      await loadShiftData();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron cargar los turnos', 'error');
+      return;
+    }
+    fillEmployeePicker('rotation-employee');
+    if (!$('rotation-month').value) $('rotation-month').value = todayKey().slice(0, 7);
+    setError('rotation-error', '');
+    openDialog('shifts-dialog');
+  }
+
+  function refreshShiftReport() {
+    return loadWeek(state.weekStart || state.currentWeekStart);
+  }
+
+  function openShiftDialog(shift) {
+    var editing = !!shift;
+    $('shift-dialog-title').textContent = editing ? 'Editar turno' : 'Nuevo turno';
+    $('shift-id').value = editing ? shift.id : '';
+    $('shift-name').value = editing ? shift.name : '';
+    var maxOrder = (state.shifts || []).reduce(function (max, item) { return Math.max(max, item.sortOrder || 0); }, 0);
+    $('shift-sort-order').value = editing ? String(shift.sortOrder) : String(maxOrder + 1);
+    $('shift-start').value = editing ? shift.startTime : '09:00';
+    $('shift-end').value = editing ? shift.endTime : '18:00';
+    $('shift-daily-hours').value = editing ? String(shift.dailyOrdinaryMinutes / 60) : '8';
+    $('shift-active').checked = editing ? !!shift.active : true;
+    var workdays = editing ? (shift.workdays || []) : [1, 2, 3, 4, 5, 6];
+    for (var day = 1; day <= 7; day += 1) {
+      $('shift-day-' + day).checked = workdays.indexOf(day) >= 0;
+    }
+    setError('shift-error', '');
+    openDialog('shift-edit-dialog');
+  }
+
+  async function saveShift(event) {
+    event.preventDefault();
+    var id = $('shift-id').value;
+    var editing = !!id;
+    var name = $('shift-name').value.trim();
+    var startTime = $('shift-start').value;
+    var endTime = $('shift-end').value;
+    var dailyHours = Number($('shift-daily-hours').value);
+    var sortOrder = Number($('shift-sort-order').value);
+    var workdays = [];
+    for (var day = 1; day <= 7; day += 1) {
+      if ($('shift-day-' + day).checked) workdays.push(day);
+    }
+    if (!name) return setError('shift-error', 'Indica el nombre del turno');
+    if (!startTime || !endTime) return setError('shift-error', 'Indica el inicio y el fin del turno');
+    if (startTime === endTime) return setError('shift-error', 'El inicio y el fin del turno deben ser distintos');
+    if (!isFinite(dailyHours) || dailyHours < 0.25 || dailyHours > 24) return setError('shift-error', 'Las horas ordinarias del turno deben estar entre 0.25 y 24');
+    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 999) return setError('shift-error', 'El orden debe ser un entero entre 0 y 999');
+    if (!workdays.length) return setError('shift-error', 'Selecciona al menos un día laborable del turno');
+    var payload = {
+      name: name,
+      startTime: startTime,
+      endTime: endTime,
+      workdays: workdays,
+      dailyOrdinaryMinutes: Math.round(dailyHours * 60),
+      sortOrder: sortOrder,
+      active: $('shift-active').checked
+    };
+    var saveButton = $('shift-save');
+    saveButton.disabled = true;
+    setError('shift-error', '');
+    try {
+      if (editing) await RC.api.patch('/api/admin/shifts/' + encodeURIComponent(id), payload);
+      else await RC.api.post('/api/admin/shifts', payload);
+      closeDialog('shift-edit-dialog');
+      RC.toast(editing ? 'Turno actualizado' : 'Turno creado');
+      await loadShiftData();
+      await refreshShiftReport();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('shift-error', error.message || 'No se pudo guardar el turno');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function removeShift(id) {
+    var shift = (state.shifts || []).find(function (item) { return String(item.id) === String(id); });
+    if (!shift) return;
+    if (!window.confirm('¿Eliminar el turno "' + shift.name + '"? Las rotaciones ya asignadas conservan su copia.')) return;
+    try {
+      await RC.api.del('/api/admin/shifts/' + encodeURIComponent(id));
+      RC.toast('Turno eliminado');
+      await loadShiftData();
+      await refreshShiftReport();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo eliminar el turno', 'error');
+    }
+  }
+
+  async function saveRotation(event) {
+    event.preventDefault();
+    var employeeId = Number($('rotation-employee').value);
+    var effectiveFromMonth = $('rotation-month').value;
+    var startShiftId = Number($('rotation-start-shift').value);
+    if (!employeeId) return setError('rotation-error', 'Selecciona un empleado');
+    if (!effectiveFromMonth) return setError('rotation-error', 'Indica el mes de vigencia');
+    if (!startShiftId) return setError('rotation-error', 'Selecciona el turno inicial');
+    var saveButton = $('rotation-save');
+    saveButton.disabled = true;
+    setError('rotation-error', '');
+    try {
+      await RC.api.post('/api/admin/shift-rotations', {
+        employeeId: employeeId,
+        effectiveFromMonth: effectiveFromMonth,
+        startShiftId: startShiftId
+      });
+      RC.toast('Rotación asignada');
+      await loadShiftData();
+      await refreshShiftReport();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('rotation-error', error.message || 'No se pudo asignar la rotación');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function removeShiftRotation(id) {
+    if (!window.confirm('¿Eliminar esta rotación? Las semanas desde su mes de vigencia se recalcularán sin el turno.')) return;
+    try {
+      await RC.api.del('/api/admin/shift-rotations/' + encodeURIComponent(id));
+      RC.toast('Rotación eliminada');
+      await loadShiftData();
+      await refreshShiftReport();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo eliminar la rotación', 'error');
+    }
+  }
+
   /* ---------- audit ---------- */
 
   async function loadAudit() {
@@ -1876,6 +2141,18 @@
         return [incidentRangeLabel(d), d.typeName, d.reason || ''].filter(Boolean).join(' · ');
       case 'incident.deleted':
         return [incidentRangeLabel(d), d.typeName, 'Eliminada'].filter(Boolean).join(' · ');
+      case 'shift.created':
+      case 'shift.updated':
+      case 'shift.deleted':
+        return [d.name, d.startTime && d.endTime ? d.startTime + '–' + d.endTime : ''].filter(Boolean).join(' · ');
+      case 'shift.rotation.created':
+      case 'shift.rotation.updated':
+      case 'shift.rotation.deleted':
+        return [
+          d.employeeCode || '',
+          d.effectiveFromMonth ? d.effectiveFromMonth.slice(0, 7) : '',
+          (d.pattern || []).map(function (item) { return item.name; }).join(' → ')
+        ].filter(Boolean).join(' · ');
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
       case 'telegram.broadcast':
@@ -2141,6 +2418,25 @@
     $('incident-form').addEventListener('submit', saveIncident);
     $('incident-type').addEventListener('change', toggleIncidentTypeField);
     $('incident-start-date').addEventListener('change', syncIncidentDateRange);
+    $('open-shifts-btn').addEventListener('click', openShiftsDialog);
+    $('add-shift-btn').addEventListener('click', function () { openShiftDialog(null); });
+    $('shift-form').addEventListener('submit', saveShift);
+    $('rotation-form').addEventListener('submit', saveRotation);
+    $('rotation-start-shift').addEventListener('change', updateRotationPreview);
+    $('shifts-table').addEventListener('click', function (event) {
+      var editButton = event.target.closest('[data-edit-shift]');
+      if (editButton) {
+        var shiftToEdit = (state.shifts || []).find(function (item) { return String(item.id) === String(editButton.dataset.editShift); });
+        if (shiftToEdit) openShiftDialog(shiftToEdit);
+        return;
+      }
+      var removeButton = event.target.closest('[data-remove-shift]');
+      if (removeButton) removeShift(removeButton.dataset.removeShift);
+    });
+    $('rotations-table').addEventListener('click', function (event) {
+      var removeButton = event.target.closest('[data-remove-rotation]');
+      if (removeButton) removeShiftRotation(removeButton.dataset.removeRotation);
+    });
 
     $('add-employee-btn').addEventListener('click', function () { openEmployeeDialog(null); });
     $('employee-form').addEventListener('submit', saveEmployee);

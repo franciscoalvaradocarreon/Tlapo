@@ -12,6 +12,7 @@ const time = require('./time');
 const validators = require('./validators');
 const domain = require('./domain');
 const workday = require('./workday');
+const shiftModel = require('./shifts');
 const integrity = require('./integrity');
 const geo = require('./geo');
 const whatsapp = require('./whatsapp');
@@ -1914,6 +1915,257 @@ async function createApplication(options = {}) {
       return { status: 200, body: { ok: true } };
     }
 
+    async function adminShifts(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const shiftRows = await db.prepare(
+        'SELECT * FROM shifts WHERE company_id = ? ORDER BY active DESC, sort_order ASC, id ASC'
+      ).all(company.id);
+      const rotationRows = await db.prepare(`
+        SELECT r.*, e.code AS employee_code, e.name AS employee_name
+        FROM shift_rotations r
+        JOIN employees e ON e.id = r.employee_id AND e.company_id = r.company_id
+        WHERE r.company_id = ?
+        ORDER BY LOWER(e.name) ASC, r.effective_from_month DESC, r.id DESC
+      `).all(company.id);
+      return {
+        status: 200,
+        body: {
+          shifts: shiftRows.map(shiftModel.shiftView),
+          rotations: rotationRows.map(shiftModel.rotationView)
+        }
+      };
+    }
+
+    async function adminCreateShift(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const normalized = shiftModel.normalizeShift(body);
+      if (!normalized.ok) throw new HttpError(400, 'invalid', normalized.error);
+      const shift = normalized.shift;
+      if (await db.prepare('SELECT id FROM shifts WHERE company_id = ? AND lower(name) = lower(?)').get(company.id, shift.name)) {
+        throw new HttpError(409, 'duplicate', 'Ya existe un turno con ese nombre');
+      }
+      const nowMs = currentMs();
+      const insert = await db.prepare(
+        'INSERT INTO shifts (company_id, name, start_time, end_time, workdays, daily_ordinary_minutes, sort_order, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, shift.name, shift.startTime, shift.endTime, JSON.stringify(shift.workdays),
+        shift.dailyOrdinaryMinutes, shift.sortOrder, shift.active ? 1 : 0, nowMs, nowMs);
+      const row = await db.prepare('SELECT * FROM shifts WHERE company_id = ? AND id = ?').get(company.id, insert.lastInsertRowid);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'shift.created',
+        entity: 'shift',
+        entityId: row.id,
+        details: {
+          name: shift.name,
+          startTime: shift.startTime,
+          endTime: shift.endTime,
+          workdays: shift.workdays,
+          dailyOrdinaryMinutes: shift.dailyOrdinaryMinutes,
+          sortOrder: shift.sortOrder,
+          active: shift.active
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 201, body: { shift: shiftModel.shiftView(row) } };
+    }
+
+    async function adminUpdateShift(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de turno inválido');
+      const row = await db.prepare('SELECT * FROM shifts WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Turno no encontrado');
+      const input = {
+        name: Object.prototype.hasOwnProperty.call(body, 'name') ? body.name : row.name,
+        startTime: Object.prototype.hasOwnProperty.call(body, 'startTime') ? body.startTime : row.start_time,
+        endTime: Object.prototype.hasOwnProperty.call(body, 'endTime') ? body.endTime : row.end_time,
+        workdays: Object.prototype.hasOwnProperty.call(body, 'workdays') ? body.workdays : shiftModel.parseWorkdays(row.workdays),
+        dailyOrdinaryMinutes: Object.prototype.hasOwnProperty.call(body, 'dailyOrdinaryMinutes') ? body.dailyOrdinaryMinutes : row.daily_ordinary_minutes,
+        sortOrder: Object.prototype.hasOwnProperty.call(body, 'sortOrder') ? body.sortOrder : row.sort_order,
+        active: Object.prototype.hasOwnProperty.call(body, 'active') ? body.active : !!row.active
+      };
+      const normalized = shiftModel.normalizeShift(input);
+      if (!normalized.ok) throw new HttpError(400, 'invalid', normalized.error);
+      const shift = normalized.shift;
+      if (await db.prepare(
+        'SELECT id FROM shifts WHERE company_id = ? AND lower(name) = lower(?) AND id <> ?'
+      ).get(company.id, shift.name, id)) {
+        throw new HttpError(409, 'duplicate', 'Ya existe un turno con ese nombre');
+      }
+      const nowMs = currentMs();
+      await db.prepare(
+        'UPDATE shifts SET name = ?, start_time = ?, end_time = ?, workdays = ?, daily_ordinary_minutes = ?, sort_order = ?, active = ?, updated_at = ? WHERE company_id = ? AND id = ?'
+      ).run(shift.name, shift.startTime, shift.endTime, JSON.stringify(shift.workdays),
+        shift.dailyOrdinaryMinutes, shift.sortOrder, shift.active ? 1 : 0, nowMs, company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'shift.updated',
+        entity: 'shift',
+        entityId: id,
+        details: {
+          name: shift.name,
+          startTime: shift.startTime,
+          endTime: shift.endTime,
+          workdays: shift.workdays,
+          dailyOrdinaryMinutes: shift.dailyOrdinaryMinutes,
+          sortOrder: shift.sortOrder,
+          active: shift.active,
+          previous: {
+            name: row.name,
+            startTime: row.start_time,
+            endTime: row.end_time,
+            workdays: shiftModel.parseWorkdays(row.workdays),
+            dailyOrdinaryMinutes: row.daily_ordinary_minutes,
+            sortOrder: row.sort_order,
+            active: !!row.active
+          }
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      const updated = await db.prepare('SELECT * FROM shifts WHERE company_id = ? AND id = ?').get(company.id, id);
+      return { status: 200, body: { shift: shiftModel.shiftView(updated) } };
+    }
+
+    async function adminDeleteShift(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de turno inválido');
+      const row = await db.prepare('SELECT * FROM shifts WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Turno no encontrado');
+      await db.prepare('DELETE FROM shifts WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'shift.deleted',
+        entity: 'shift',
+        entityId: id,
+        details: {
+          name: row.name,
+          startTime: row.start_time,
+          endTime: row.end_time,
+          workdays: shiftModel.parseWorkdays(row.workdays),
+          dailyOrdinaryMinutes: row.daily_ordinary_minutes,
+          sortOrder: row.sort_order
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function adminSaveShiftRotation(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const employeeId = parseId(body.employeeId);
+      if (!employeeId) throw new HttpError(400, 'invalid', 'Selecciona un empleado');
+      const employee = await db.prepare('SELECT id, code, name FROM employees WHERE company_id = ? AND id = ?').get(company.id, employeeId);
+      if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+      const effectiveFromMonth = shiftModel.normalizeEffectiveMonth(body.effectiveFromMonth);
+      if (!effectiveFromMonth) throw new HttpError(400, 'invalid', 'El mes de vigencia de la rotación no es válido');
+      const startShiftId = parseId(body.startShiftId);
+      if (!startShiftId) throw new HttpError(400, 'invalid', 'Selecciona el turno inicial');
+      const activeShifts = await db.prepare(
+        'SELECT * FROM shifts WHERE company_id = ? AND active = 1 ORDER BY sort_order ASC, id ASC'
+      ).all(company.id);
+      if (!activeShifts.length) throw new HttpError(400, 'invalid', 'Crea al menos un turno activo antes de asignar una rotación');
+      const pattern = shiftModel.buildPattern(activeShifts, startShiftId);
+      if (!pattern) throw new HttpError(400, 'invalid', 'El turno inicial no está activo');
+      const nowMs = currentMs();
+      const existing = await db.prepare(
+        'SELECT id FROM shift_rotations WHERE company_id = ? AND employee_id = ? AND effective_from_month = ?'
+      ).get(company.id, employeeId, effectiveFromMonth);
+      let rotationId;
+      if (existing) {
+        await db.prepare(
+          'UPDATE shift_rotations SET pattern = ?, created_by = ?, created_at = ? WHERE company_id = ? AND id = ?'
+        ).run(JSON.stringify(pattern), adminCtx.admin.id, nowMs, company.id, existing.id);
+        rotationId = existing.id;
+      } else {
+        const insert = await db.prepare(
+          'INSERT INTO shift_rotations (company_id, employee_id, effective_from_month, pattern, created_by, created_at) VALUES (?,?,?,?,?,?) RETURNING id'
+        ).run(company.id, employeeId, effectiveFromMonth, JSON.stringify(pattern), adminCtx.admin.id, nowMs);
+        rotationId = insert.lastInsertRowid;
+      }
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: existing ? 'shift.rotation.updated' : 'shift.rotation.created',
+        entity: 'shift_rotation',
+        entityId: rotationId,
+        details: {
+          employeeId,
+          employeeCode: employee.code,
+          effectiveFromMonth,
+          pattern: pattern.map((item) => ({
+            shiftId: item.shiftId,
+            name: item.name,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            workdays: item.workdays,
+            dailyOrdinaryMinutes: item.dailyOrdinaryMinutes
+          }))
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      const row = await db.prepare(`
+        SELECT r.*, e.code AS employee_code, e.name AS employee_name
+        FROM shift_rotations r
+        JOIN employees e ON e.id = r.employee_id AND e.company_id = r.company_id
+        WHERE r.company_id = ? AND r.id = ?
+      `).get(company.id, rotationId);
+      return { status: 200, body: { rotation: shiftModel.rotationView(row), created: !existing } };
+    }
+
+    async function adminDeleteShiftRotation(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de rotación inválido');
+      const row = await db.prepare(`
+        SELECT r.*, e.code AS employee_code, e.name AS employee_name
+        FROM shift_rotations r
+        JOIN employees e ON e.id = r.employee_id AND e.company_id = r.company_id
+        WHERE r.company_id = ? AND r.id = ?
+      `).get(company.id, id);
+      if (!row) throw new HttpError(404, 'not_found', 'Rotación no encontrada');
+      await db.prepare('DELETE FROM shift_rotations WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'shift.rotation.deleted',
+        entity: 'shift_rotation',
+        entityId: id,
+        details: {
+          employeeId: row.employee_id,
+          employeeCode: row.employee_code,
+          effectiveFromMonth: row.effective_from_month,
+          pattern: shiftModel.parsePattern(row.pattern)
+        },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
     async function employeeSiteId(value, companyId) {
       if (value === null || value === undefined || value === '') return null;
       const id = parseId(value);
@@ -2633,7 +2885,7 @@ async function createApplication(options = {}) {
       }
 
       if (type === 'summary') {
-        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo', 'Registros alternativos', 'Alternativos pendientes', 'Alternativos regularizados', 'Horas ordinarias', 'Horas extraordinarias', 'Extra dobles', 'Extra triples', 'Descanso (h)', 'Incidencias', 'Días no laborables'].join(';'));
+        lines.push(['Semana inicio', 'Semana fin', 'Código', 'Empleado', 'Horas', 'Días con registro', 'Marcas exteriores', 'Marcas sin ubicación', 'Jornada abierta', 'Aceptación', 'Fecha de aceptación', 'Hash del reporte', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centros de trabajo', 'Registros alternativos', 'Alternativos pendientes', 'Alternativos regularizados', 'Horas ordinarias', 'Horas extraordinarias', 'Extra dobles', 'Extra triples', 'Descanso (h)', 'Incidencias', 'Días no laborables', 'Turnos'].join(';'));
         const reports = data.employees.filter((r) => (r.pairs.length > 0 || r.incidents.length > 0) && (!employeeFilter || r.employee.id === employeeFilter));
         for (const report of reports) {
           const acc = report.acceptance;
@@ -2666,12 +2918,13 @@ async function createApplication(options = {}) {
             (report.summary.overtimeTripleMs / 3600000).toFixed(2),
             (report.summary.breakMs / 3600000).toFixed(2),
             String(report.incidents.length),
-            String(new Set(report.pairs.filter((pair) => pair.scheduledDay === false).map((pair) => pair.dateKey)).size)
+            String(new Set(report.pairs.filter((pair) => pair.scheduledDay === false).map((pair) => pair.dateKey)).size),
+            Array.from(new Set(report.pairs.map((pair) => pair.shiftName).filter(Boolean))).sort().join(' | ')
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_resumen_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
       } else if (type === 'punches') {
-        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro', 'Registro alternativo', 'Estado de regularización', 'Evidencia', 'Responsable de la captura', 'Regularizado por', 'Fecha de regularización', 'Nota de regularización', 'Jornada laborable', 'Ordinarias (h)', 'Extra dobles (h)', 'Extra triples (h)', 'Descanso (min)', 'Incidencia(s)'].join(';'));
+        lines.push(['Fecha', 'Hora', 'Código', 'Empleado', 'Tipo', 'Estado', 'Origen', 'Ubicación', 'Latitud', 'Longitud', 'Precisión (m)', 'Registrado', 'Nota/Motivo', 'ID', 'Razón social', 'RFC', 'Domicilio de la empresa', 'Representante legal', 'Puesto o área', 'Centro de trabajo', 'Domicilio del centro', 'Registro alternativo', 'Estado de regularización', 'Evidencia', 'Responsable de la captura', 'Regularizado por', 'Fecha de regularización', 'Nota de regularización', 'Jornada laborable', 'Ordinarias (h)', 'Extra dobles (h)', 'Extra triples (h)', 'Descanso (min)', 'Incidencia(s)', 'Turno', 'Horario del turno'].join(';'));
         const punches = data.punches.filter((p) => !employeeFilter || p.employeeId === employeeFilter);
         for (const p of punches) {
           const pairForPunch = pairByPunchId.get(p.id) || null;
@@ -2710,7 +2963,9 @@ async function createApplication(options = {}) {
             pairForPunch && !pairForPunch.open ? (pairForPunch.overtimeDoubleMs / 3600000).toFixed(2) : '',
             pairForPunch && !pairForPunch.open ? (pairForPunch.overtimeTripleMs / 3600000).toFixed(2) : '',
             pairForPunch ? String(Math.round(pairForPunch.breakMs / 60000)) : '',
-            incidentsForPunch.join(' | ')
+            incidentsForPunch.join(' | '),
+            pairForPunch && pairForPunch.shiftName ? pairForPunch.shiftName : '',
+            pairForPunch && pairForPunch.shiftStartTime ? pairForPunch.shiftStartTime + '–' + pairForPunch.shiftEndTime : ''
           ].map(csvField).join(';'));
         }
         filename = 'tlapo_marcas_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
@@ -4149,6 +4404,12 @@ async function createApplication(options = {}) {
       { method: 'GET', pattern: compilePattern('/api/admin/incident-types'), scope: 'tenant', handler: async (ctx) => adminIncidentTypes(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/admin/incidents'), scope: 'tenant', handler: async (ctx) => adminCreateIncident(ctx.req, await readJson(ctx.req)) },
       { method: 'DELETE', pattern: compilePattern('/api/admin/incidents/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteIncident(ctx.req, ctx.params) },
+      { method: 'GET', pattern: compilePattern('/api/admin/shifts'), scope: 'tenant', handler: async (ctx) => adminShifts(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/shifts'), scope: 'tenant', handler: async (ctx) => adminCreateShift(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/shifts/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateShift(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/shifts/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteShift(ctx.req, ctx.params) },
+      { method: 'POST', pattern: compilePattern('/api/admin/shift-rotations'), scope: 'tenant', handler: async (ctx) => adminSaveShiftRotation(ctx.req, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/shift-rotations/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteShiftRotation(ctx.req, ctx.params) },
       { method: 'GET', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminChannels(ctx.req) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/channels'), scope: 'tenant', handler: async (ctx) => adminUpdateChannel(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/telegram/audience'), scope: 'tenant', handler: async (ctx) => adminTelegramAudience(ctx.req) },

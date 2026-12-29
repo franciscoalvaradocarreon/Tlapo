@@ -290,11 +290,11 @@ test('jornada: configuración por ámbito, cálculos del servidor, descansos, in
     assert.match(response.text, /Horas ordinarias;Horas extraordinarias;Extra dobles;Extra triples;Descanso \(h\);Incidencias;Días no laborables/);
     const summaryRow = response.text.split(/\r?\n/).find((line) => line.includes(';Ana Jornada;'));
     assert.ok(summaryRow);
-    assert.equal(summaryRow.endsWith(';6.00;3.00;3.00;0.00;1.00;1;0'), true, summaryRow);
+    assert.equal(summaryRow.endsWith(';6.00;3.00;3.00;0.00;1.00;1;0;'), true, summaryRow);
 
     response = await admin.get('/api/admin/export?type=punches&week=' + weekStart);
     assert.equal(response.status, 200);
-    assert.match(response.text, /Jornada laborable;Ordinarias \(h\);Extra dobles \(h\);Extra triples \(h\);Descanso \(min\);Incidencia\(s\)/);
+    assert.match(response.text, /Jornada laborable;Ordinarias \(h\);Extra dobles \(h\);Extra triples \(h\);Descanso \(min\);Incidencia\(s\);Turno;Horario del turno/);
     assert.ok(response.text.includes('Permiso especial'));
 
     response = await admin.get('/api/admin/export?type=breaks&week=' + weekStart);
