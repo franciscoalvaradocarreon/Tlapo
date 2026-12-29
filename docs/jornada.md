@@ -11,7 +11,7 @@ La jornada efectiva de un empleado se resuelve en este orden:
 3. Jornada general de la empresa (`settings.workday_policy`).
 4. Valores predeterminados de Tlapo.
 
-Se configura en **Administración → Asistencia → Jornada**, eligiendo el ámbito (empresa, centro o empleado). Los campos son:
+Se configura en **Administración → Asistencia → Jornada y turnos → Configurar jornada**, eligiendo el ámbito (empresa, centro o empleado). Los campos son:
 
 | Campo | Significado | Predeterminado |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Los valores predeterminados son una configuración inicial editable, no una decl
 
 ### Turnos y rotación mensual
 
-En **Administración → Asistencia → Jornada → Turnos y rotación** se puede definir un catálogo de turnos y asignar rotaciones mensuales:
+En **Administración → Asistencia → Jornada y turnos → Turnos y rotación** se puede definir un catálogo de turnos y asignar rotaciones mensuales:
 
 - Cada turno tiene nombre, hora de inicio, hora de fin, días laborables, horas ordinarias del turno, orden y estado. Si la hora de fin es menor que la de inicio, el turno cruza medianoche.
 - El ciclo de una rotación usa **todos los turnos activos en el orden indicado**; por ejemplo, `Turno 1 → Turno 2 → Turno 3` o `Turno 1 → Turno 2`.
@@ -54,7 +54,7 @@ La semana del reporte va de lunes a domingo en la zona horaria de la empresa. Un
 
 ## 3. Descansos
 
-Se registran en **Administración → Asistencia → Descanso** con empleado, fecha, hora de inicio, hora de fin, tipo (comida, pausa o descanso) y nota opcional.
+Se registran en **Administración → Asistencia → Descansos** con empleado, fecha, hora de inicio, hora de fin, tipo (comida, pausa o descanso) y nota opcional.
 
 - El descanso debe traslaparse con una jornada activa registrada. Si la hora de fin es menor que la de inicio, se interpreta como del día siguiente; no se permiten inicio y fin iguales.
 - Los descansos viven en `workday_breaks`, separados de `punches`; se pueden consultar en la pestaña **Descansos** y quitar con su propio registro de bitácora. Nunca se edita una marca original para introducir un descanso.
@@ -62,7 +62,7 @@ Se registran en **Administración → Asistencia → Descanso** con empleado, fe
 
 ## 4. Incidencias
 
-Se registran en **Administración → Asistencia → Incidencia** con empleado, **rango de fechas inclusivo** (inicio y fin), tipo, motivo y evidencia (texto de referencia: folio, justificante o correo). Una incidencia de un solo día usa la misma fecha de inicio y fin; una de varios días aparece en cada semana que su rango cruza. El catálogo se crea por empresa con tipos iniciales: Vacaciones, Incapacidad, Permiso, Comisión y Falta justificada. Al capturar una incidencia se puede elegir **Otro tipo** y escribir el nombre de un tipo nuevo; el catálogo lo incorpora para los siguientes registros.
+Se registran en **Administración → Asistencia → Incidencias** con empleado, **rango de fechas inclusivo** (inicio y fin), tipo, motivo y evidencia (texto de referencia: folio, justificante o correo). Una incidencia de un solo día usa la misma fecha de inicio y fin; una de varios días aparece en cada semana que su rango cruza. El catálogo se crea por empresa con tipos iniciales: Vacaciones, Incapacidad, Permiso, Comisión y Falta justificada. Al capturar una incidencia se puede elegir **Otro tipo** y escribir el nombre de un tipo nuevo; el catálogo lo incorpora para los siguientes registros.
 
 Las incidencias viven en `incidents` y `incident_types`, separadas de las marcas. Se pueden consultar en la pestaña **Incidencias** y quitar con bitácora. No bloquean la marcación ni cambian la secuencia entrada/salida. Una semana con solo incidencias también se puede aceptar como reporte.
 

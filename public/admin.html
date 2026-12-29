@@ -37,13 +37,24 @@
       </div>
 
       <nav class="nav" aria-label="Principal">
-        <button class="nav-item" type="button" data-view="asistencia">
+        <div class="nav-group" id="nav-asistencia-group">
+        <button class="nav-item nav-parent" id="nav-asistencia-toggle" type="button" aria-expanded="true" aria-controls="nav-asistencia-sub">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9"></circle>
             <path d="M12 7v5l3 2"></path>
           </svg>
           Asistencia
+          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
         </button>
+        <div class="nav-sub" id="nav-asistencia-sub">
+          <button class="nav-subitem is-active" type="button" data-attendance-section="semana" aria-current="page">Semana</button>
+          <button class="nav-subitem" type="button" data-attendance-section="descansos">Descansos</button>
+          <button class="nav-subitem" type="button" data-attendance-section="incidencias">Incidencias</button>
+          <button class="nav-subitem" type="button" data-attendance-section="jornada">Jornada y turnos</button>
+        </div>
+        </div>
         <button class="nav-item" type="button" data-view="empleados">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
@@ -124,17 +135,18 @@
           <header class="page-head">
             <div>
               <h1 id="asistencia-title">Asistencia</h1>
-              <p class="page-sub">Registro semanal de checados</p>
+              <p class="page-sub" id="asistencia-sub">Registro semanal de checados</p>
             </div>
             <div class="page-actions">
-              <button class="btn" id="workday-btn" type="button">Jornada</button>
-              <button class="btn" id="add-break-btn" type="button">Descanso</button>
-              <button class="btn" id="add-incident-btn" type="button">Incidencia</button>
+              <button class="btn" id="workday-btn" type="button" hidden>Configurar jornada</button>
+              <button class="btn" id="page-shifts-btn" type="button" hidden>Turnos y rotación</button>
+              <button class="btn" id="add-break-btn" type="button" hidden>Agregar descanso</button>
+              <button class="btn" id="add-incident-btn" type="button" hidden>Agregar incidencia</button>
               <button class="btn btn-primary" id="add-punch-btn" type="button">Agregar registro</button>
             </div>
           </header>
 
-          <div class="toolbar">
+          <div class="toolbar" id="asistencia-toolbar">
             <div class="week-nav">
               <button class="icon-btn" id="prev-week" type="button" aria-label="Semana anterior">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -154,7 +166,7 @@
             </label>
           </div>
 
-          <div class="stats-row stats-4">
+          <div class="stats-row stats-4" id="asistencia-stats">
             <article class="stat stat-main">
               <p class="stat-label">Horas de la semana</p>
               <p class="stat-value" id="stat-total">0 h</p>
@@ -177,7 +189,7 @@
             </article>
           </div>
 
-          <section class="card" aria-labelledby="admin-chart-title">
+          <section class="card" id="asistencia-chart" aria-labelledby="admin-chart-title">
             <header class="card-head">
               <h2 id="admin-chart-title">Horas por día</h2>
               <p class="card-sub" id="chart-sub"></p>
@@ -191,23 +203,44 @@
             </div>
           </section>
 
-          <section class="card" aria-labelledby="records-title">
+          <div class="jornada-grid" id="asistencia-jornada" hidden>
+            <section class="card" aria-labelledby="jornada-rules-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="jornada-rules-title">Reglas de jornada</h2>
+                  <p class="card-sub">Horas ordinarias, extraordinarias, avisos y descansos</p>
+                </div>
+              </header>
+              <p class="field-hint">Definen los topes con los que se clasifica el tiempo trabajado. La jornada se hereda por empleado, luego su centro asignado y después la empresa; sin configuración se usan los valores predeterminados de Tlapo.</p>
+              <p class="field-hint">Los topes son configurables y deben validarse con el área legal antes de usarse en producción.</p>
+            </section>
+            <section class="card" aria-labelledby="jornada-shifts-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="jornada-shifts-title">Turnos y rotación</h2>
+                  <p class="card-sub">Catálogo de turnos y ciclos mensuales por empleado</p>
+                </div>
+              </header>
+              <p class="field-hint">Cada turno define su horario, días laborables y horas ordinarias. La rotación asigna un turno inicial y un mes de vigencia; el ciclo avanza cada mes y conserva una copia del horario asignado.</p>
+              <p class="field-hint">Un turno que cruza medianoche se atribuye a la fecha local de inicio de la jornada.</p>
+            </section>
+          </div>
+
+          <section class="card" id="asistencia-records" aria-labelledby="records-title">
             <header class="card-head">
               <div>
                 <h2 id="records-title">Checados</h2>
                 <p class="card-sub" id="records-sub"></p>
               </div>
               <div class="card-actions">
-                <div class="segmented" role="tablist" aria-label="Tipo de registro">
+                <div class="segmented" id="records-tabs" role="tablist" aria-label="Tipo de registro">
                   <button type="button" data-tab="pairs" class="is-active" role="tab" aria-selected="true">Jornadas</button>
                   <button type="button" data-tab="punches" role="tab" aria-selected="false">Marcas</button>
-                  <button type="button" data-tab="breaks" role="tab" aria-selected="false">Descansos</button>
-                  <button type="button" data-tab="incidents" role="tab" aria-selected="false">Incidencias</button>
                 </div>
                 <a class="btn btn-sm" id="export-punches" href="#">Detalle CSV</a>
                 <a class="btn btn-sm" id="export-summary" href="#">Resumen CSV</a>
-                <a class="btn btn-sm" id="export-breaks" href="#">Descansos CSV</a>
-                <a class="btn btn-sm" id="export-incidents" href="#">Incidencias CSV</a>
+                <a class="btn btn-sm" id="export-breaks" href="#" hidden>Descansos CSV</a>
+                <a class="btn btn-sm" id="export-incidents" href="#" hidden>Incidencias CSV</a>
               </div>
             </header>
             <div class="table-wrap" id="records-table"></div>

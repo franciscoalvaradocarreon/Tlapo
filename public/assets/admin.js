@@ -10,6 +10,8 @@
     weekData: null,
     filter: 'all',
     view: 'asistencia',
+    attendanceSection: 'semana',
+    attendanceNavOpen: true,
     tab: 'pairs',
     employees: [],
     employeesLoaded: false,
@@ -197,6 +199,89 @@
 
   /* ---------- views ---------- */
 
+  var ATTENDANCE_SECTIONS = {
+    semana: { title: 'Asistencia', sub: 'Semana del equipo, marcas y reportes' },
+    descansos: { title: 'Descansos', sub: 'Comidas, pausas y descansos que se restan del tiempo trabajado' },
+    incidencias: { title: 'Incidencias', sub: 'Vacaciones, incapacidades, permisos y justificantes por rango de fechas' },
+    jornada: { title: 'Jornada y turnos', sub: 'Reglas de jornada, catálogo de turnos y rotación mensual' }
+  };
+
+  function normalizeAttendanceSection(section) {
+    return Object.prototype.hasOwnProperty.call(ATTENDANCE_SECTIONS, section) ? section : 'semana';
+  }
+
+  function updateAttendanceNav() {
+    var onAsistencia = state.view === 'asistencia';
+    var toggle = $('nav-asistencia-toggle');
+    var sub = $('nav-asistencia-sub');
+    if (!toggle || !sub) return;
+    sub.hidden = !state.attendanceNavOpen;
+    toggle.setAttribute('aria-expanded', state.attendanceNavOpen ? 'true' : 'false');
+    toggle.classList.toggle('is-active', onAsistencia);
+    document.querySelectorAll('.nav-subitem').forEach(function (button) {
+      var active = onAsistencia && button.dataset.attendanceSection === state.attendanceSection;
+      button.classList.toggle('is-active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
+
+  function renderAttendanceSection() {
+    var section = normalizeAttendanceSection(state.attendanceSection);
+    state.attendanceSection = section;
+    var isSemana = section === 'semana';
+    var isDescansos = section === 'descansos';
+    var isIncidencias = section === 'incidencias';
+    var isJornada = section === 'jornada';
+    var meta = ATTENDANCE_SECTIONS[section];
+    $('asistencia-title').textContent = meta.title;
+    $('asistencia-sub').textContent = meta.sub;
+    $('asistencia-toolbar').hidden = isJornada;
+    $('asistencia-stats').hidden = !isSemana;
+    $('asistencia-chart').hidden = !isSemana;
+    $('asistencia-records').hidden = isJornada;
+    $('asistencia-jornada').hidden = !isJornada;
+    $('records-title').textContent = isDescansos ? 'Descansos' : isIncidencias ? 'Incidencias' : 'Checados';
+    $('records-tabs').hidden = !isSemana;
+    $('add-punch-btn').hidden = !isSemana;
+    $('add-break-btn').hidden = !isDescansos;
+    $('add-break-btn').classList.toggle('btn-primary', isDescansos);
+    $('add-incident-btn').hidden = !isIncidencias;
+    $('add-incident-btn').classList.toggle('btn-primary', isIncidencias);
+    $('workday-btn').hidden = !isJornada;
+    $('page-shifts-btn').hidden = !isJornada;
+    $('export-punches').hidden = !isSemana;
+    $('export-summary').hidden = !isSemana;
+    $('export-breaks').hidden = !isDescansos;
+    $('export-incidents').hidden = !isIncidencias;
+    if (!isJornada) {
+      renderRecords();
+      updateExportLinks();
+    }
+    updateAttendanceNav();
+  }
+
+  function showAttendanceSection(section) {
+    var next = normalizeAttendanceSection(section);
+    state.attendanceSection = next;
+    if (next === 'descansos') state.tab = 'breaks';
+    else if (next === 'incidencias') state.tab = 'incidents';
+    else if (state.tab !== 'pairs' && state.tab !== 'punches') state.tab = 'pairs';
+    state.attendanceNavOpen = true;
+    if (state.view !== 'asistencia') showView('asistencia');
+    else renderAttendanceSection();
+  }
+
+  function toggleAttendanceNav() {
+    if (state.view !== 'asistencia') {
+      state.attendanceNavOpen = true;
+      showAttendanceSection(state.attendanceSection || 'semana');
+      return;
+    }
+    state.attendanceNavOpen = !state.attendanceNavOpen;
+    updateAttendanceNav();
+  }
+
   function showView(view) {
     var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'comunicados', 'bitacora'];
     var target = valid.indexOf(view) >= 0 ? view : 'asistencia';
@@ -204,12 +289,14 @@
     document.querySelectorAll('.view').forEach(function (el) {
       el.hidden = el.dataset.view !== target;
     });
-    document.querySelectorAll('.nav-item').forEach(function (button) {
+    document.querySelectorAll('.nav-item[data-view]').forEach(function (button) {
       var active = button.dataset.view === target;
       button.classList.toggle('is-active', active);
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
+    if (target === 'asistencia') renderAttendanceSection();
+    else updateAttendanceNav();
     if (target === 'empleados') {
       loadEmployees();
       if (!state.sitesLoaded) loadSites();
@@ -2353,8 +2440,14 @@
     $('logout-btn').addEventListener('click', function () { RC.logout(); });
     $('password-btn').addEventListener('click', openPasswordDialog);
 
-    document.querySelectorAll('.nav-item').forEach(function (button) {
+    document.querySelectorAll('.nav-item[data-view]').forEach(function (button) {
       button.addEventListener('click', function () { showView(button.dataset.view); });
+    });
+    $('nav-asistencia-toggle').addEventListener('click', toggleAttendanceNav);
+    document.querySelectorAll('.nav-subitem').forEach(function (button) {
+      button.addEventListener('click', function () {
+        showAttendanceSection(button.dataset.attendanceSection);
+      });
     });
 
     $('prev-week').addEventListener('click', function () {
@@ -2409,6 +2502,7 @@
       state.regularizePunchId = null;
     });
     $('workday-btn').addEventListener('click', openWorkdayDialog);
+    $('page-shifts-btn').addEventListener('click', openShiftsDialog);
     $('workday-form').addEventListener('submit', saveWorkday);
     $('workday-scope').addEventListener('change', syncWorkdayScope);
     $('workday-clear').addEventListener('click', clearWorkday);

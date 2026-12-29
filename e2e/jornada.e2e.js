@@ -48,6 +48,8 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await expect(page).toHaveURL(/\/admin\.html$/);
     await expect(page.locator('#app-root')).toBeVisible();
 
+    await page.locator('[data-attendance-section="jornada"]').click();
+    await expect(page.locator('#asistencia-jornada')).toBeVisible();
     await page.locator('#workday-btn').click();
     await expect(page.locator('#workday-dialog')).toBeVisible();
     await expect(page.locator('#workday-scope option[value="site:' + site.id + '"]')).toHaveCount(1);
@@ -59,6 +61,8 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await page.locator('#workday-save').click();
     await expect(page.locator('#workday-dialog')).toBeHidden();
 
+    await page.locator('[data-attendance-section="descansos"]').click();
+    await expect(page.locator('#add-break-btn')).toBeVisible();
     await page.locator('#add-break-btn').click();
     await expect(page.locator('#break-dialog')).toBeVisible();
     await page.locator('#break-employee').selectOption(String(employee.id));
@@ -73,6 +77,8 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await expect(page.locator('#records-table')).toContainText('60 min');
     await expect(page.locator('#records-table')).toContainText('Comida E2E');
 
+    await page.locator('[data-attendance-section="incidencias"]').click();
+    await expect(page.locator('#add-incident-btn')).toBeVisible();
     await page.locator('#add-incident-btn').click();
     await expect(page.locator('#incident-dialog')).toBeVisible();
     await page.locator('#incident-employee').selectOption(String(employee.id));
@@ -90,6 +96,7 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await expect(page.locator('#records-table')).toContainText('Justificante 123');
     await expect(page.locator('#records-table')).toContainText('11 mar');
 
+    await page.locator('[data-attendance-section="semana"]').click();
     await page.locator('[data-tab="pairs"]').click();
     await expect(page.locator('#records-table')).toContainText('Ordinarias');
     await expect(page.locator('#records-table')).toContainText('Doble 3 h');

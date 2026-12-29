@@ -59,7 +59,7 @@ La hora de cada marca la asigna el servidor del sistema. No se requiere biometr�
 
 ### 6.1 Registro alternativo y contingencia
 
-- Cuando por una causa justificada no sea posible usar la app, el kiosco, WhatsApp o Telegram, una persona administradora activa podrá capturar un **registro alternativo** desde Administración → Asistencia → Agregar registro.
+- Cuando por una causa justificada no sea posible usar la app, el kiosco, WhatsApp o Telegram, una persona administradora activa podrá capturar un **registro alternativo** desde Administración → Asistencia → Semana → Agregar registro.
 - El alta debe indicar la fecha y hora reales de la entrada o salida, el motivo de la contingencia, la evidencia disponible (reporte de falla, correo, folio o constancia) y el nombre de la persona responsable de la captura.
 - El registro alternativo se distingue de una corrección ordinaria y queda marcado como **pendiente de regularización**. Se usa solo como excepción; no sustituye la marcación normal.
 - Cuando el sistema vuelva a operar, administración revisará cada registro pendiente y lo **regularizará** con una nota. La regularización es un movimiento posterior: no edita ni borra el registro original ni su evidencia.
@@ -70,10 +70,10 @@ La hora de cada marca la asigna el servidor del sistema. No se requiere biometr�
 ### 6.2 Jornada, descansos e incidencias
 
 - Antes de usar la clasificación, el área laboral revisa y aprueba la jornada ordinaria diaria y semanal, los días laborables, el horario de referencia, el límite de horas extraordinarias dobles y el umbral de aviso diario. Los valores predeterminados de Tlapo son editables y no constituyen asesoría legal.
-- Administración configura la jornada general de la empresa y, si corresponde, excepciones por centro de trabajo o por empleado en **Administración → Asistencia → Jornada**. Un empleado hereda la jornada de su centro asignado; si no tiene centro, la de la empresa.
+- Administración configura la jornada general de la empresa y, si corresponde, excepciones por centro de trabajo o por empleado en **Administración → Asistencia → Jornada y turnos → Configurar jornada**. Un empleado hereda la jornada de su centro asignado; si no tiene centro, la de la empresa.
 - Si la empresa opera varios turnos, administración mantiene el catálogo de turnos (horario, días laborables y horas ordinarias) y asigna a cada persona una rotación mensual con mes de vigencia y turno inicial. El ciclo usa los turnos activos en el orden indicado; por ejemplo, tres turnos rotan Turno 1 → Turno 2 → Turno 3 cada mes. El turno se determina por la fecha local de inicio y los cambios de rotación se registran con el mes desde el que aplican.
-- Las pausas, comidas y descansos se capturan con fecha, inicio, fin y tipo en **Administración → Asistencia → Descanso**. Se restan del tiempo trabajado únicamente cuando se traslapan con una jornada cerrada; no se edita ni borra una marca original para descontarlos.
-- Las vacaciones, incapacidades, permisos, comisiones, faltas justificadas y demás tipos aprobados se registran en **Administración → Asistencia → Incidencia** con rango de fechas inclusivo, tipo, motivo y evidencia. Se puede crear un tipo nuevo desde el mismo formulario cuando el área lo autorice.
+- Las pausas, comidas y descansos se capturan con fecha, inicio, fin y tipo en **Administración → Asistencia → Descansos**. Se restan del tiempo trabajado únicamente cuando se traslapan con una jornada cerrada; no se edita ni borra una marca original para descontarlos.
+- Las vacaciones, incapacidades, permisos, comisiones, faltas justificadas y demás tipos aprobados se registran en **Administración → Asistencia → Incidencias** con rango de fechas inclusivo, tipo, motivo y evidencia. Se puede crear un tipo nuevo desde el mismo formulario cuando el área lo autorice.
 - El sistema muestra horas ordinarias, extraordinarias dobles y triples como clasificación para revisión; no calcula montos de nómina. Las advertencias de exceso son señales para revisión, no una autorización para exceder la ley.
 - Cualquier cambio de jornada, descanso o incidencia queda en la bitácora y modifica el hash del reporte; si el reporte ya se aceptó, la persona debe revisarlo y aceptarlo nuevamente.
 - El procedimiento detallado y los límites de la configuración están en `docs/jornada.md`.

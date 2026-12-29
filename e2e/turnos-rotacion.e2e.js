@@ -45,9 +45,16 @@ test('turnos: catálogo de tres turnos y rotación mensual en Mi semana', async 
     await expect(page).toHaveURL(/\/admin\.html$/);
     await expect(page.locator('#app-root')).toBeVisible();
 
-    await page.locator('#workday-btn').click();
-    await expect(page.locator('#workday-dialog')).toBeVisible();
-    await page.locator('#open-shifts-btn').click();
+    await expect(page.locator('#nav-asistencia-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('[data-attendance-section="semana"]')).toHaveAttribute('aria-current', 'page');
+    await page.locator('#nav-asistencia-toggle').click();
+    await expect(page.locator('#nav-asistencia-sub')).toBeHidden();
+    await page.locator('#nav-asistencia-toggle').click();
+    await expect(page.locator('#nav-asistencia-sub')).toBeVisible();
+
+    await page.locator('[data-attendance-section="jornada"]').click();
+    await expect(page.locator('#page-shifts-btn')).toBeVisible();
+    await page.locator('#page-shifts-btn').click();
     await expect(page.locator('#shifts-dialog')).toBeVisible();
 
     for (const shift of [
@@ -76,9 +83,8 @@ test('turnos: catálogo de tres turnos y rotación mensual en Mi semana', async 
 
     await page.locator('#shifts-dialog [data-close]').click();
     await expect(page.locator('#shifts-dialog')).toBeHidden();
-    await page.locator('#workday-dialog [data-close]').click();
-    await expect(page.locator('#workday-dialog')).toBeHidden();
 
+    await page.locator('[data-attendance-section="semana"]').click();
     await expect(page.locator('#records-table')).toContainText('Turno 3');
     await expect(page.locator('#records-table')).toContainText('22:00–06:00');
 

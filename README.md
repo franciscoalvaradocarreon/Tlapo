@@ -86,7 +86,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 
 ### Administración de la empresa
 
-- **Asistencia**: semana, empleado, jornadas, marcas, descansos e incidencias. Incluye exportaciones CSV de resumen, detalle, descansos e incidencias.
+- **Asistencia**: submenú desplegable con **Semana**, **Descansos**, **Incidencias** y **Jornada y turnos**. Semana incluye filtro de empleado, jornadas, marcas y exportaciones CSV de resumen y detalle; cada subsección conserva sus altas, consultas y exportaciones propias.
 - **Jornada**: horas ordinarias diarias y semanales, horas extra dobles/triples, aviso diario de exceso, días laborables y horario de referencia configurables por empresa, centro o empleado. Incluye catálogo de turnos y rotaciones mensuales con mes de vigencia y turno inicial; el turno efectivo aparece en Mi semana, Administración y exportaciones. Los descansos capturados se restan del tiempo trabajado y las incidencias por rango de fechas se consultan aparte; las marcas originales no se tocan. Ver `docs/jornada.md`.
 - **Empleados**: nombre legal, clave o número de trabajador, puesto o área, centro de trabajo asignado, PIN, teléfono y estado. Un empleado inactivo no inicia sesión ni marca.
 - **Ubicaciones**: nombre y domicilio del centro de trabajo, geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
