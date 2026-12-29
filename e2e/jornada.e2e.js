@@ -4,6 +4,7 @@ process.env.TEST_DATABASE_URL = process.env.TEST_DATABASE_URL || process.env.DAT
 
 const { test, expect } = require('@playwright/test');
 const helpers = require('../tests/helpers');
+const time = require('../src/time');
 
 test('jornada: configuración, descanso, incidencia y desglose en Mi semana', async ({ page }) => {
   test.setTimeout(120000);
@@ -27,6 +28,7 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
 
     const inMoment = helpers.localDateTime(ctx.clock.now - 26 * 3600000, helpers.DEFAULT_TZ);
     const outMoment = helpers.localDateTime(ctx.clock.now - 16 * 3600000, helpers.DEFAULT_TZ);
+    const rangeEnd = time.addDateKey(inMoment.date, 1);
     let response = await admin.post('/api/admin/punches', {
       employeeId: employee.id, kind: 'in', date: inMoment.date, time: inMoment.time, reason: 'Entrada E2E'
     });
@@ -74,7 +76,8 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await page.locator('#add-incident-btn').click();
     await expect(page.locator('#incident-dialog')).toBeVisible();
     await page.locator('#incident-employee').selectOption(String(employee.id));
-    await page.locator('#incident-date').fill(inMoment.date);
+    await page.locator('#incident-start-date').fill(inMoment.date);
+    await page.locator('#incident-end-date').fill(rangeEnd);
     await page.locator('#incident-type').selectOption('__other__');
     await expect(page.locator('#incident-type-name-field')).toBeVisible();
     await page.locator('#incident-type-name').fill('Permiso especial');
@@ -85,6 +88,7 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await expect(page.locator('#records-table')).toContainText('Permiso especial');
     await expect(page.locator('#records-table')).toContainText('Cita médica');
     await expect(page.locator('#records-table')).toContainText('Justificante 123');
+    await expect(page.locator('#records-table')).toContainText('11 mar');
 
     await page.locator('[data-tab="pairs"]').click();
     await expect(page.locator('#records-table')).toContainText('Ordinarias');
@@ -110,6 +114,7 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
     await expect(employeePage.locator('#week-table')).toContainText('Permiso especial');
     await expect(employeePage.locator('#week-table')).toContainText('Cita médica');
     await expect(employeePage.locator('#week-table')).toContainText('Justificante 123');
+    await expect(employeePage.locator('#week-table')).toContainText('11 mar');
     await expect(employeePage.locator('#stat-total-caption')).toContainText('6 h ordinarias');
     await expect(employeePage.locator('#stat-total')).toHaveText('9 h');
     await expect(employeePage.locator('#week-table')).toContainText('Advertencias de jornada');

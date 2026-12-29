@@ -173,6 +173,12 @@
     return { break: 'Pausa', meal: 'Comida', rest: 'Descanso' }[kind] || kind || '';
   }
 
+  function incidentRangeLabel(item) {
+    var start = RC.time.keyLabel(item.dateKey);
+    var end = item.endDateKey && item.endDateKey !== item.dateKey ? RC.time.keyLabel(item.endDateKey) : '';
+    return start + (end ? ' → ' + end : '');
+  }
+
   function scopeName() {
     if (state.filter === 'all') return 'Equipo completo';
     var report = state.weekData ? state.weekData.employees.find(function (r) {
@@ -410,12 +416,12 @@
       }
       wrap.innerHTML = '<table class="data-table">' +
         '<thead><tr>' +
-          '<th scope="col">Día</th><th scope="col">Empleado</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
+          '<th scope="col">Fechas</th><th scope="col">Empleado</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
           '<th scope="col">Evidencia</th><th scope="col">Registró</th><th scope="col">Acción</th>' +
         '</tr></thead><tbody>' +
         incidents.map(function (item) {
           return '<tr>' +
-            '<td class="tbl-date">' + RC.time.keyLabel(item.dateKey) + '</td>' +
+            '<td class="tbl-date">' + incidentRangeLabel(item) + '</td>' +
             '<td class="tbl-employee">' + escapeHtml(item.employeeName) +
               '<span class="cell-sub">' + escapeHtml(item.employeeCode) + '</span></td>' +
             '<td><span class="status pending">' + escapeHtml(item.typeName) + '</span></td>' +
@@ -1691,7 +1697,8 @@
       return '<option value="' + item.id + '">' + escapeHtml(item.name) + '</option>';
     }).join('') + '<option value="__other__">Otro tipo…</option>';
     typeSelect.value = state.incidentTypes.length ? String(state.incidentTypes[0].id) : '__other__';
-    $('incident-date').value = todayKey();
+    $('incident-start-date').value = todayKey();
+    $('incident-end-date').value = todayKey();
     $('incident-type-name').value = '';
     $('incident-reason').value = '';
     $('incident-evidence').value = '';
@@ -1700,18 +1707,29 @@
     openDialog('incident-dialog');
   }
 
+  function syncIncidentDateRange() {
+    var start = $('incident-start-date').value;
+    var end = $('incident-end-date').value;
+    if (start && (!end || end < start)) $('incident-end-date').value = start;
+  }
+
   async function saveIncident(event) {
     event.preventDefault();
     var typeValue = $('incident-type').value;
     var reason = $('incident-reason').value.trim();
     var evidence = $('incident-evidence').value.trim();
+    var startDate = $('incident-start-date').value;
+    var endDate = $('incident-end-date').value;
     if (!Number($('incident-employee').value)) return setError('incident-error', 'Selecciona un empleado');
-    if (!$('incident-date').value) return setError('incident-error', 'Indica la fecha');
+    if (!startDate) return setError('incident-error', 'Indica la fecha de inicio');
+    if (!endDate) return setError('incident-error', 'Indica la fecha de fin');
+    if (endDate < startDate) return setError('incident-error', 'La fecha de fin no puede ser anterior a la de inicio');
     if (reason.length < 3) return setError('incident-error', 'Indica el motivo de la incidencia');
     if (evidence.length < 3) return setError('incident-error', 'Indica la evidencia de la incidencia');
     var payload = {
       employeeId: Number($('incident-employee').value),
-      date: $('incident-date').value,
+      startDate: startDate,
+      endDate: endDate,
       reason: reason,
       evidence: evidence
     };
@@ -1855,9 +1873,9 @@
           'Eliminado'
         ].filter(Boolean).join(' · ');
       case 'incident.created':
-        return [d.dateKey, d.typeName, d.reason || ''].filter(Boolean).join(' · ');
+        return [incidentRangeLabel(d), d.typeName, d.reason || ''].filter(Boolean).join(' · ');
       case 'incident.deleted':
-        return [d.dateKey, d.typeName, 'Eliminada'].filter(Boolean).join(' · ');
+        return [incidentRangeLabel(d), d.typeName, 'Eliminada'].filter(Boolean).join(' · ');
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
       case 'telegram.broadcast':
@@ -2122,6 +2140,7 @@
     $('add-incident-btn').addEventListener('click', openIncidentDialog);
     $('incident-form').addEventListener('submit', saveIncident);
     $('incident-type').addEventListener('change', toggleIncidentTypeField);
+    $('incident-start-date').addEventListener('change', syncIncidentDateRange);
 
     $('add-employee-btn').addEventListener('click', function () { openEmployeeDialog(null); });
     $('employee-form').addEventListener('submit', saveEmployee);

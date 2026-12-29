@@ -665,11 +665,18 @@
             <span class="field-label">Empleado</span>
             <select class="select" id="incident-employee"></select>
           </label>
-          <label class="field" for="incident-date">
-            <span class="field-label">Fecha</span>
-            <input class="input" id="incident-date" type="date" required>
+        </div>
+        <div class="form-grid form-grid-2">
+          <label class="field" for="incident-start-date">
+            <span class="field-label">Fecha de inicio</span>
+            <input class="input" id="incident-start-date" type="date" required>
+          </label>
+          <label class="field" for="incident-end-date">
+            <span class="field-label">Fecha de fin</span>
+            <input class="input" id="incident-end-date" type="date" required>
           </label>
         </div>
+        <p class="field-hint">El rango es inclusivo: una incidencia de varios días se incluye en cada semana que cruce.</p>
         <label class="field" for="incident-type">
           <span class="field-label">Tipo de incidencia</span>
           <select class="select" id="incident-type"></select>

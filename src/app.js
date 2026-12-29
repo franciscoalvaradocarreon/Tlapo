@@ -1807,8 +1807,17 @@ async function createApplication(options = {}) {
       if (!employeeId) throw new HttpError(400, 'invalid', 'Selecciona un empleado');
       const employee = await db.prepare('SELECT id, code, name FROM employees WHERE company_id = ? AND id = ?').get(company.id, employeeId);
       if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
-      const dateKeyValue = String(body.date || '');
-      if (!time.isValidDateKey(dateKeyValue)) throw new HttpError(400, 'invalid', 'La fecha de la incidencia no es válida');
+      const startDateRaw = body.startDate !== undefined && body.startDate !== null && body.startDate !== ''
+        ? body.startDate
+        : body.date;
+      const endDateRaw = body.endDate !== undefined && body.endDate !== null && body.endDate !== ''
+        ? body.endDate
+        : startDateRaw;
+      const startDateKey = String(startDateRaw || '');
+      const endDateKey = String(endDateRaw || '');
+      if (!time.isValidDateKey(startDateKey)) throw new HttpError(400, 'invalid', 'La fecha inicial de la incidencia no es válida');
+      if (!time.isValidDateKey(endDateKey)) throw new HttpError(400, 'invalid', 'La fecha final de la incidencia no es válida');
+      if (endDateKey < startDateKey) throw new HttpError(400, 'invalid', 'La fecha final no puede ser anterior a la fecha inicial');
       const reason = textField(body.reason, 'El motivo', { min: 3, max: 300 });
       const evidence = textField(body.evidence, 'La evidencia', { min: 3, max: 300 });
       await ensureIncidentTypes(company.id);
@@ -1834,8 +1843,8 @@ async function createApplication(options = {}) {
 
       const nowMs = currentMs();
       const insert = await db.prepare(
-        'INSERT INTO incidents (company_id, employee_id, date_key, type_id, reason, evidence, created_by, created_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id'
-      ).run(company.id, employeeId, dateKeyValue, typeRow.id, reason, evidence, adminCtx.admin.id, nowMs);
+        'INSERT INTO incidents (company_id, employee_id, date_key, end_date_key, type_id, reason, evidence, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id'
+      ).run(company.id, employeeId, startDateKey, endDateKey, typeRow.id, reason, evidence, adminCtx.admin.id, nowMs);
       const row = await db.prepare(`
         SELECT i.*, t.name AS type_name, a.username AS created_by_username
         FROM incidents i
@@ -1854,7 +1863,9 @@ async function createApplication(options = {}) {
         details: {
           employeeId,
           employeeCode: employee.code,
-          dateKey: dateKeyValue,
+          dateKey: startDateKey,
+          startDateKey,
+          endDateKey,
           typeId: row.type_id,
           typeName: row.type_name,
           reason,
@@ -1890,6 +1901,8 @@ async function createApplication(options = {}) {
         details: {
           employeeId: row.employee_id,
           dateKey: row.date_key,
+          startDateKey: row.date_key,
+          endDateKey: row.end_date_key || row.date_key,
           typeId: row.type_id,
           typeName: row.type_name,
           reason: row.reason,
@@ -2610,10 +2623,13 @@ async function createApplication(options = {}) {
       }
       const incidentsByEmployeeDate = new Map();
       for (const incident of data.incidents) {
-        const key = incident.employeeId + '|' + incident.dateKey;
-        const names = incidentsByEmployeeDate.get(key) || [];
-        names.push(incident.typeName);
-        incidentsByEmployeeDate.set(key, names);
+        const endDateKey = incident.endDateKey || incident.dateKey;
+        for (let keyDate = incident.dateKey; keyDate <= endDateKey; keyDate = time.addDateKey(keyDate, 1)) {
+          const key = incident.employeeId + '|' + keyDate;
+          const names = incidentsByEmployeeDate.get(key) || [];
+          names.push(incident.typeName);
+          incidentsByEmployeeDate.set(key, names);
+        }
       }
 
       if (type === 'summary') {
@@ -2717,11 +2733,12 @@ async function createApplication(options = {}) {
         }
         filename = 'tlapo_descansos_' + weekStart + '_' + time.addDateKey(weekStart, 6) + '.csv';
       } else if (type === 'incidents') {
-        lines.push(['Fecha', 'Código', 'Empleado', 'Tipo', 'Motivo', 'Evidencia', 'Registrado por', 'Registrado', 'ID'].join(';'));
+        lines.push(['Fecha inicio', 'Fecha fin', 'Código', 'Empleado', 'Tipo', 'Motivo', 'Evidencia', 'Registrado por', 'Registrado', 'ID'].join(';'));
         const incidents = data.incidents.filter((item) => !employeeFilter || item.employeeId === employeeFilter);
         for (const item of incidents) {
           lines.push([
             item.dateKey,
+            item.endDateKey || item.dateKey,
             item.employeeCode,
             item.employeeName,
             item.typeName,

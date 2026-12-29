@@ -48,7 +48,7 @@ Se registran en **Administración → Asistencia → Descanso** con empleado, fe
 
 ## 4. Incidencias
 
-Se registran en **Administración → Asistencia → Incidencia** con fecha, empleado, tipo, motivo y evidencia (texto de referencia: folio, justificante o correo). El catálogo se crea por empresa con tipos iniciales: Vacaciones, Incapacidad, Permiso, Comisión y Falta justificada. Al capturar una incidencia se puede elegir **Otro tipo** y escribir el nombre de un tipo nuevo; el catálogo lo incorpora para los siguientes registros.
+Se registran en **Administración → Asistencia → Incidencia** con empleado, **rango de fechas inclusivo** (inicio y fin), tipo, motivo y evidencia (texto de referencia: folio, justificante o correo). Una incidencia de un solo día usa la misma fecha de inicio y fin; una de varios días aparece en cada semana que su rango cruza. El catálogo se crea por empresa con tipos iniciales: Vacaciones, Incapacidad, Permiso, Comisión y Falta justificada. Al capturar una incidencia se puede elegir **Otro tipo** y escribir el nombre de un tipo nuevo; el catálogo lo incorpora para los siguientes registros.
 
 Las incidencias viven en `incidents` y `incident_types`, separadas de las marcas. Se pueden consultar en la pestaña **Incidencias** y quitar con bitácora. No bloquean la marcación ni cambian la secuencia entrada/salida. Una semana con solo incidencias también se puede aceptar como reporte.
 
@@ -56,10 +56,10 @@ Las incidencias viven en `incidents` y `incident_types`, separadas de las marcas
 
 - **Mi semana** muestra por jornada: descanso restado, horas ordinarias, horas extraordinarias con desglose doble/triple y total trabajado después de descansos. También muestra incidencias y advertencias de la semana.
 - El reporte administrativo usa las mismas cifras por empleado y por jornada, y las pestañas **Descansos** e **Incidencias** listan los registros de la semana.
-- El hash del reporte y la aceptación incluyen la política efectiva, los descansos, las incidencias, los totales y las clasificaciones. Si cambia cualquiera de ellos después de aceptar, la aceptación queda **No vigente** y se debe revisar y aceptar de nuevo.
+- El hash del reporte y la aceptación incluyen la política efectiva, los descansos, las incidencias con su rango, los totales y las clasificaciones. Si cambia cualquiera de ellos después de aceptar, la aceptación queda **No vigente** y se debe revisar y aceptar de nuevo.
 - Para no invalidar aceptaciones anteriores sin motivo, mientras la empresa no haya configurado una política explícita ni existan descansos o incidencias en la semana, el hash conserva el formato anterior. En cuanto se usa cualquiera de estas funciones, el hash incorpora el desglose completo.
 - En el servidor, `/api/admin/week` y `/api/me/report` incluyen `summary`, `workdayPolicy`, `workdayPolicySource`, `warnings`, `breaks`, `incidents` y las cifras por jornada.
-- Las exportaciones CSV existentes añaden horas ordinarias, extraordinarias dobles/triples, descanso e incidencias. Se añadieron dos exportaciones dedicadas: `?type=breaks` y `?type=incidents`.
+- Las exportaciones CSV existentes añaden horas ordinarias, extraordinarias dobles/triples, descanso e incidencias; el detalle de marcas asigna el tipo de incidencia a cada fecha del rango. Se añadieron dos exportaciones dedicadas: `?type=breaks` y `?type=incidents` (con fecha inicial y fecha final).
 
 ## 6. Permisos y límites
 

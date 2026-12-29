@@ -289,6 +289,7 @@ CREATE TABLE IF NOT EXISTS incidents (
   company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   employee_id BIGINT NOT NULL,
   date_key TEXT NOT NULL,
+  end_date_key TEXT,
   type_id BIGINT NOT NULL,
   reason TEXT NOT NULL,
   evidence TEXT NOT NULL,
@@ -300,6 +301,8 @@ CREATE TABLE IF NOT EXISTS incidents (
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_company_date ON incidents(company_id, date_key);
 CREATE INDEX IF NOT EXISTS idx_incidents_employee_date ON incidents(company_id, employee_id, date_key);
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS end_date_key TEXT;
+UPDATE incidents SET end_date_key = date_key WHERE end_date_key IS NULL;
 
 CREATE TABLE IF NOT EXISTS acceptances (
   id BIGSERIAL PRIMARY KEY,

@@ -472,6 +472,8 @@ function incidentView(row) {
     id: row.id,
     employeeId: row.employee_id,
     dateKey: row.date_key,
+    startDateKey: row.date_key,
+    endDateKey: row.end_date_key || row.date_key,
     typeId: row.type_id,
     typeName: row.type_name || row.incident_type_name || '',
     reason: row.reason,
@@ -555,9 +557,9 @@ async function buildWeekReport(db, options) {
     FROM incidents i
     JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
     LEFT JOIN admins a ON a.id = i.created_by AND a.company_id = i.company_id
-    WHERE i.company_id = ? AND i.employee_id = ? AND i.date_key >= ? AND i.date_key <= ?
+    WHERE i.company_id = ? AND i.employee_id = ? AND i.date_key <= ? AND COALESCE(i.end_date_key, i.date_key) >= ?
     ORDER BY i.date_key ASC, i.id ASC
-  `).all(companyId, employeeId, weekStart, weekEnd);
+  `).all(companyId, employeeId, weekEnd, weekStart);
   const workdayConfig = await resolveEmployeeWorkday(db, companyId, employee);
   const classified = workday.classifyWeek({
     pairs: rawPairs,
@@ -612,14 +614,18 @@ async function buildWeekReport(db, options) {
       kind: row.kind,
       note: row.note || null
     }));
-    canonicalData.incidents = incidentRows.map((row) => ({
-      id: row.id,
-      dateKey: row.date_key,
-      typeId: row.type_id,
-      typeName: row.type_name || '',
-      reason: row.reason,
-      evidence: row.evidence
-    }));
+    canonicalData.incidents = incidentRows.map((row) => {
+      const item = {
+        id: row.id,
+        dateKey: row.date_key,
+        typeId: row.type_id,
+        typeName: row.type_name || '',
+        reason: row.reason,
+        evidence: row.evidence
+      };
+      if (row.end_date_key && row.end_date_key !== row.date_key) item.endDateKey = row.end_date_key;
+      return item;
+    });
     canonicalData.pairs = pairs.map((pair) => ({
       inId: pair.inId,
       outId: pair.outId,
@@ -783,9 +789,9 @@ async function buildAdminWeek(db, options) {
     JOIN employees e ON e.id = i.employee_id AND e.company_id = i.company_id
     JOIN incident_types t ON t.id = i.type_id AND t.company_id = i.company_id
     LEFT JOIN admins a ON a.id = i.created_by AND a.company_id = i.company_id
-    WHERE i.company_id = ? AND i.date_key >= ? AND i.date_key <= ?
+    WHERE i.company_id = ? AND i.date_key <= ? AND COALESCE(i.end_date_key, i.date_key) >= ?
     ORDER BY i.date_key DESC, i.id DESC
-  `).all(companyId, weekStart, weekEnd);
+  `).all(companyId, weekEnd, weekStart);
   const incidents = adminIncidentRows.map((row) => Object.assign(incidentView(row), {
     employeeCode: row.employee_code,
     employeeName: row.employee_name

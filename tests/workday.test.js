@@ -306,7 +306,7 @@ test('jornada: configuración por ámbito, cálculos del servidor, descansos, in
 
     response = await admin.get('/api/admin/export?type=incidents&week=' + weekStart);
     assert.equal(response.status, 200);
-    assert.match(response.text, /Fecha;Código;Empleado;Tipo;Motivo;Evidencia;Registrado por;Registrado;ID/);
+    assert.match(response.text, /Fecha inicio;Fecha fin;Código;Empleado;Tipo;Motivo;Evidencia;Registrado por;Registrado;ID/);
     assert.ok(response.text.includes('Permiso especial'));
     assert.ok(response.text.includes('Cita médica'));
     assert.ok(response.text.includes('Justificante 123'));
@@ -338,6 +338,109 @@ test('jornada: configuración por ámbito, cálculos del servidor, descansos, in
     assert.equal(response.data.employees.find((item) => item.code === '101').siteId, site.id);
     assert.equal(response.data.employees.find((item) => item.code === '103').siteId, null);
     assert.ok(companyOnly.id);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('incidencias: rango inclusivo, cruce de semana, aceptación y exportación', async () => {
+  const ctx = await startApp();
+  try {
+    const platform = await loginPlatform(ctx);
+    const company = await createCompany(platform, {
+      slug: 'incidentes-rango',
+      name: 'Incidentes Rango',
+      adminPassword: 'EmpresaDemo2026!'
+    });
+    const admin = await loginCompanyAdmin(ctx, company);
+    const employee = await createEmployee(admin, {
+      code: '101',
+      name: 'Ana Rango',
+      role: 'Operaciones',
+      phone: '5511111111'
+    });
+    const staff = await loginEmployee(ctx, 'incidentes-rango', '101');
+
+    let response = await admin.post('/api/admin/incidents', {
+      employeeId: employee.id,
+      startDate: '2026-03-12',
+      endDate: '2026-03-10',
+      typeName: 'Vacaciones',
+      reason: 'Rango inválido',
+      evidence: 'Prueba'
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.data.code, 'invalid');
+
+    response = await admin.post('/api/admin/incidents', {
+      employeeId: employee.id,
+      startDate: '2026-03-10',
+      endDate: 'no-es-fecha',
+      typeName: 'Vacaciones',
+      reason: 'Fecha final inválida',
+      evidence: 'Prueba'
+    });
+    assert.equal(response.status, 400);
+
+    response = await admin.post('/api/admin/incidents', {
+      employeeId: employee.id,
+      date: '2026-03-10',
+      typeName: 'Permiso',
+      reason: 'Un solo día',
+      evidence: 'Folio 1'
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    assert.equal(response.data.incident.dateKey, '2026-03-10');
+    assert.equal(response.data.incident.endDateKey, '2026-03-10');
+
+    const singleId = response.data.incident.id;
+    response = await admin.post('/api/admin/incidents', {
+      employeeId: employee.id,
+      startDate: '2026-03-08',
+      endDate: '2026-03-09',
+      typeName: 'Vacaciones',
+      reason: 'Vacaciones de dos días',
+      evidence: 'Folio vacaciones 2'
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    const rangeIncident = response.data.incident;
+    assert.equal(rangeIncident.dateKey, '2026-03-08');
+    assert.equal(rangeIncident.endDateKey, '2026-03-09');
+
+    let currentWeek = await staff.get('/api/me/report');
+    assert.equal(currentWeek.status, 200);
+    assert.ok(currentWeek.data.incidents.some((item) => item.id === rangeIncident.id));
+    assert.ok(currentWeek.data.incidents.some((item) => item.id === singleId));
+
+    response = await admin.get('/api/admin/week?week=2026-03-02');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.incidents.length, 1);
+    assert.equal(response.data.incidents[0].id, rangeIncident.id);
+    assert.equal(response.data.incidents[0].endDateKey, '2026-03-09');
+
+    response = await staff.get('/api/me/report?week=2026-03-02');
+    assert.equal(response.status, 200);
+    assert.equal(response.data.incidents.length, 1);
+    assert.equal(response.data.incidents[0].dateKey, '2026-03-08');
+    assert.equal(response.data.incidents[0].endDateKey, '2026-03-09');
+    response = await staff.post('/api/me/report/accept', { week: '2026-03-02', hash: response.data.hash });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(response.data.already, false);
+
+    response = await admin.get('/api/admin/export?type=incidents&week=2026-03-02');
+    assert.equal(response.status, 200);
+    assert.match(response.text, /Fecha inicio;Fecha fin;Código;Empleado;Tipo;Motivo;Evidencia;Registrado por;Registrado;ID/);
+    const rangeRow = response.text.split(/\r?\n/).find((line) => line.includes('Vacaciones de dos días'));
+    assert.ok(rangeRow);
+    assert.ok(rangeRow.includes('2026-03-08;2026-03-09;'));
+
+    response = await admin.get('/api/admin/export?type=incidents&week=2026-03-09');
+    assert.equal(response.status, 200);
+    assert.ok(response.text.includes('Vacaciones de dos días'));
+    assert.ok(response.text.includes('Un solo día'));
+
+    response = await admin.get('/api/admin/incident-types');
+    assert.ok(response.data.types.some((item) => item.name === 'Vacaciones'));
   } finally {
     await ctx.close();
   }

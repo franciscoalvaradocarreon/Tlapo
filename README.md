@@ -87,7 +87,7 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 ### Administración de la empresa
 
 - **Asistencia**: semana, empleado, jornadas, marcas, descansos e incidencias. Incluye exportaciones CSV de resumen, detalle, descansos e incidencias.
-- **Jornada**: horas ordinarias diarias y semanales, horas extra dobles/triples, aviso diario de exceso, días laborables y horario de referencia configurables por empresa, centro o empleado. Los descansos capturados se restan del tiempo trabajado y las incidencias se consultan aparte; las marcas originales no se tocan. Ver `docs/jornada.md`.
+- **Jornada**: horas ordinarias diarias y semanales, horas extra dobles/triples, aviso diario de exceso, días laborables y horario de referencia configurables por empresa, centro o empleado. Los descansos capturados se restan del tiempo trabajado y las incidencias por rango de fechas se consultan aparte; las marcas originales no se tocan. Ver `docs/jornada.md`.
 - **Empleados**: nombre legal, clave o número de trabajador, puesto o área, centro de trabajo asignado, PIN, teléfono y estado. Un empleado inactivo no inicia sesión ni marca.
 - **Ubicaciones**: nombre y domicilio del centro de trabajo, geocercas con radio. El alta permite elegir el punto en un mapa con Leaflet autohospedado y teselas de OpenStreetMap; el navegador debe poder acceder a `https://tile.openstreetmap.org`. **Exigir ubicación** se aplica a la app y a los canales de mensajería activos; el kiosco queda exento.
 - **Canales**: activa o desactiva WhatsApp y Telegram de forma independiente. Un canal inactivo no registra marcas y avisa al empleado que está desactivado.

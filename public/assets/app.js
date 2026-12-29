@@ -574,15 +574,19 @@
     }
     if (incidentList.length) {
       var incidentRows = incidentList.map(function (item) {
+        var rangeLabel = RC.time.keyLabel(item.dateKey);
+        if (item.endDateKey && item.endDateKey !== item.dateKey) {
+          rangeLabel += ' → ' + RC.time.keyLabel(item.endDateKey);
+        }
         return '<tr>' +
-          '<td class="tbl-date">' + RC.time.keyLabel(item.dateKey) + '</td>' +
+          '<td class="tbl-date">' + rangeLabel + '</td>' +
           '<td>' + RC.escapeHtml(item.typeName) + '</td>' +
           '<td>' + RC.escapeHtml(item.reason) + '</td>' +
           '<td>' + RC.escapeHtml(item.evidence) + '</td>' +
           '</tr>';
       }).join('');
       content += '<p class="subtable-title">Incidencias</p><table class="data-table">' +
-        '<thead><tr><th scope="col">Día</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
+        '<thead><tr><th scope="col">Fechas</th><th scope="col">Tipo</th><th scope="col">Motivo</th>' +
         '<th scope="col">Evidencia</th></tr></thead><tbody>' + incidentRows + '</tbody></table>';
     }
     if ((report.warnings || []).length) {
