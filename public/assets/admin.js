@@ -36,6 +36,7 @@
     groupAvailableSelection: [],
     groupSelectedSelection: [],
     groupSearch: '',
+    groupSelectedSearch: '',
     groupTransferMessage: '',
     weekSeq: 0,
     voidPunchId: null,
@@ -1380,6 +1381,16 @@
     }).map(function (employee) { return Number(employee.id); });
   }
 
+  function groupVisibleSelectedIds() {
+    var draft = new Set((state.groupMemberDraft || []).map(Number));
+    var query = normalizeGroupSearch(state.groupSelectedSearch);
+    return (state.employees || []).filter(function (employee) {
+      var id = Number(employee.id);
+      if (!draft.has(id)) return false;
+      return !query || groupEmployeeMatches(employee, query);
+    }).map(function (employee) { return Number(employee.id); });
+  }
+
   function groupPersonHTML(employee, selected) {
     return '<button class="group-person" type="button" data-group-employee="' + employee.id + '"' +
       ' role="option" aria-selected="' + (selected ? 'true' : 'false') + '" title="Doble clic para mover">' +
@@ -1397,8 +1408,9 @@
     $('group-add-selected').disabled = !availableSelection.length;
     $('group-remove-selected').disabled = !selectedSelection.length;
     $('group-add-all').disabled = !visibleAvailable.length;
-    $('group-remove-all').disabled = !(state.groupMemberDraft || []).length;
+    $('group-remove-all').disabled = !groupVisibleSelectedIds().length;
     $('group-add-all').textContent = normalizeGroupSearch(state.groupSearch) ? 'Pasar visibles →' : 'Pasar todos →';
+    $('group-remove-all').textContent = normalizeGroupSearch(state.groupSelectedSearch) ? '← Quitar visibles' : '← Quitar todos';
     var totalSelected = availableSelection.length + selectedSelection.length;
     $('group-transfer-status').textContent = state.groupTransferMessage ||
       (totalSelected ? totalSelected + (totalSelected === 1 ? ' seleccionado' : ' seleccionados') : '');
@@ -1412,7 +1424,11 @@
     var available = availableAll.filter(function (employee) {
       return !query || groupEmployeeMatches(employee, query);
     });
-    var selected = all.filter(function (employee) { return draft.has(Number(employee.id)); });
+    var selectedAll = all.filter(function (employee) { return draft.has(Number(employee.id)); });
+    var selectedQuery = normalizeGroupSearch(state.groupSelectedSearch);
+    var selected = selectedAll.filter(function (employee) {
+      return !selectedQuery || groupEmployeeMatches(employee, selectedQuery);
+    });
     state.groupAvailableSelection = (state.groupAvailableSelection || []).filter(function (id) {
       return available.some(function (employee) { return Number(employee.id) === Number(id); });
     });
@@ -1432,17 +1448,21 @@
       ? selected.map(function (employee) {
         return groupPersonHTML(employee, state.groupSelectedSelection.indexOf(Number(employee.id)) >= 0);
       }).join('')
-      : '<p class="group-list-empty">' + (all.length
-        ? 'El grupo está vacío. Mueve personas desde la caja izquierda.'
-        : 'No hay empleados registrados.') + '</p>';
+      : '<p class="group-list-empty">' + (all.length === 0
+        ? 'No hay empleados registrados.'
+        : selectedAll.length === 0
+          ? 'El grupo está vacío. Mueve personas desde la caja izquierda.'
+          : 'Ningún integrante coincide con la búsqueda.') + '</p>';
     $('group-available').innerHTML = availableHtml;
     $('group-selected').innerHTML = selectedHtml;
     $('group-available-count').textContent = query
       ? available.length + ' de ' + availableAll.length
       : String(availableAll.length);
-    $('group-selected-count').textContent = String(selected.length);
-    $('group-members-count').textContent = selected.length +
-      (selected.length === 1 ? ' empleado en el grupo' : ' empleados en el grupo');
+    $('group-selected-count').textContent = selectedQuery
+      ? selected.length + ' de ' + selectedAll.length
+      : String(selectedAll.length);
+    $('group-members-count').textContent = selectedAll.length +
+      (selectedAll.length === 1 ? ' empleado en el grupo' : ' empleados en el grupo');
     updateGroupTransferActions();
   }
 
@@ -1506,8 +1526,10 @@
     state.groupAvailableSelection = [];
     state.groupSelectedSelection = [];
     state.groupSearch = '';
+    state.groupSelectedSearch = '';
     state.groupTransferMessage = '';
     $('group-search').value = '';
+    $('group-selected-search').value = '';
     renderGroupTransfer();
     setError('group-error', '');
     openDialog('group-dialog');
@@ -2960,6 +2982,11 @@
       state.groupTransferMessage = '';
       renderGroupTransfer();
     });
+    $('group-selected-search').addEventListener('input', function () {
+      state.groupSelectedSearch = $('group-selected-search').value;
+      state.groupTransferMessage = '';
+      renderGroupTransfer();
+    });
     $('group-available').addEventListener('click', function (event) {
       onGroupPersonClick('available', event);
     });
@@ -2982,7 +3009,7 @@
       moveGroupEmployees((state.groupSelectedSelection || []).slice(), 'remove');
     });
     $('group-remove-all').addEventListener('click', function () {
-      moveGroupEmployees((state.groupMemberDraft || []).slice(), 'remove');
+      moveGroupEmployees(groupVisibleSelectedIds(), 'remove');
     });
     $('groups-table').addEventListener('click', function (event) {
       var editButton = event.target.closest('[data-edit-group]');

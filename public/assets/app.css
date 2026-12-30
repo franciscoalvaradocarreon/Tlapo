@@ -590,7 +590,6 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .group-transfer-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .group-transfer-search { display: block; margin: 0; }
 .group-transfer-search .input { width: 100%; }
-.group-transfer-note { display: flex; align-items: center; min-height: 38px; margin: 0; }
 .group-list { display: flex; flex-direction: column; gap: 2px; min-height: 240px; max-height: 280px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 .group-person { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; transition: background-color 120ms var(--ease), box-shadow 120ms var(--ease); }
 .group-person:hover { background: var(--hover-overlay); }
@@ -1219,7 +1218,6 @@ html[data-theme="dark"] .stamp { mix-blend-mode: normal; }
   .channel-grid { grid-template-columns: 1fr; }
   .jornada-grid { grid-template-columns: 1fr; }
   .group-transfer { grid-template-columns: 1fr; gap: 8px; }
-  .group-transfer-note { display: none; }
   .group-transfer-controls { flex-direction: row; flex-wrap: wrap; align-self: auto; }
   .group-transfer-controls .btn { flex: 1 1 140px; }
   .group-list { min-height: 160px; max-height: 200px; }

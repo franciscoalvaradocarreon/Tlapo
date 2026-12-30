@@ -13,7 +13,7 @@ El envío a **Todos** es un destino integrado: incluye a todos los empleados act
 
 Un grupo tiene nombre único por empresa y una lista de empleados. Un empleado puede pertenecer a varios grupos.
 
-- El formulario usa dos cajas: **Todos los empleados** y **En este grupo**. Selecciona personas y usa **Agregar →** o **← Quitar**; **Pasar todos →** y **← Quitar todos** mueven la lista completa. Con una búsqueda activa, el botón de paso masivo cambia a **Pasar visibles →**. También se puede hacer doble clic en una persona para moverla. La caja izquierda tiene búsqueda por nombre, código o puesto.
+- El formulario usa dos cajas: **Todos los empleados** y **En este grupo**. Ambas tienen búsqueda por nombre, código o puesto. Selecciona personas y usa **Agregar →** o **← Quitar**; **Pasar todos →** y **← Quitar todos** mueven la lista completa. Con una búsqueda activa, los botones masivos cambian a **Pasar visibles →** y **← Quitar visibles**. También se puede hacer doble clic en una persona para moverla.
 - El nombre es obligatorio, de hasta 80 caracteres; no distingue mayúsculas de minúsculas para evitar duplicados.
 - Solo administradores activos de la empresa pueden crear, editar o eliminar grupos.
 - Al eliminar un grupo se eliminan sus membresías, nunca los empleados.
