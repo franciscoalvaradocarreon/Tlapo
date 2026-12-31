@@ -14,6 +14,8 @@
     attendanceNavOpen: true,
     communicationsSection: 'enviar',
     communicationsNavOpen: false,
+    complianceNavOpen: false,
+    guidelinesData: null,
     tab: 'pairs',
     employees: [],
     employeesLoaded: false,
@@ -82,6 +84,11 @@
     'employee_group.created': 'Grupo de empleados creado',
     'employee_group.updated': 'Grupo de empleados actualizado',
     'employee_group.deleted': 'Grupo de empleados eliminado',
+    'guideline.version.created': 'Borrador de lineamientos creado',
+    'guideline.version.updated': 'Borrador de lineamientos actualizado',
+    'guideline.version.deleted': 'Borrador de lineamientos eliminado',
+    'guideline.version.published': 'Lineamientos publicados',
+    'guideline.accepted': 'Lineamientos aceptados',
     'telegram.linked': 'Chat de Telegram vinculado',
     'telegram.unlinked': 'Chat de Telegram desvinculado',
     'whatsapp.linked': 'WhatsApp vinculado'
@@ -355,8 +362,34 @@
     updateCommunicationsNav();
   }
 
+  function updateComplianceNav() {
+    var onCompliance = state.view === 'cumplimiento';
+    var toggle = $('nav-compliance-toggle');
+    var sub = $('nav-compliance-sub');
+    if (!toggle || !sub) return;
+    sub.hidden = !state.complianceNavOpen;
+    toggle.setAttribute('aria-expanded', state.complianceNavOpen ? 'true' : 'false');
+    toggle.classList.toggle('is-active', onCompliance);
+    var item = document.querySelector('[data-compliance-section="lineamientos"]');
+    if (item) {
+      item.classList.toggle('is-active', onCompliance);
+      if (onCompliance) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+  }
+
+  function toggleComplianceNav() {
+    if (state.view !== 'cumplimiento') {
+      state.complianceNavOpen = true;
+      showView('cumplimiento');
+      return;
+    }
+    state.complianceNavOpen = !state.complianceNavOpen;
+    updateComplianceNav();
+  }
+
   function showView(view) {
-    var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'comunicados', 'bitacora'];
+    var valid = ['asistencia', 'empleados', 'ubicaciones', 'canales', 'comunicados', 'cumplimiento', 'bitacora'];
     var target = valid.indexOf(view) >= 0 ? view : 'asistencia';
     state.view = target;
     document.querySelectorAll('.view').forEach(function (el) {
@@ -382,6 +415,9 @@
       state.communicationsNavOpen = false;
       updateCommunicationsNav();
     }
+    if (target === 'cumplimiento') state.complianceNavOpen = true;
+    else state.complianceNavOpen = false;
+    updateComplianceNav();
     if (target === 'empleados') {
       loadEmployees();
       if (!state.sitesLoaded) loadSites();
@@ -389,6 +425,7 @@
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
     else if (target === 'comunicados') loadCommunicationsData();
+    else if (target === 'cumplimiento') loadGuidelinesAdmin();
     else if (target === 'bitacora') {
       loadAudit();
       prepareIntegrityForm();
@@ -2498,6 +2535,209 @@
     }
   }
 
+  /* ---------- guideline versions ---------- */
+
+  function guidelineStatusLabel(status) {
+    return { draft: 'Borrador', published: 'Vigente', retired: 'Histórica' }[status] || status;
+  }
+
+  function guidelineEmployeeStatusLabel(status) {
+    return { accepted: 'Al día', pending: 'Pendiente', outdated: 'Versión anterior', no_version: 'Sin versión' }[status] || status;
+  }
+
+  async function loadGuidelinesAdmin() {
+    try {
+      state.guidelinesData = await RC.api.get('/api/admin/guidelines');
+      renderGuidelinesAdmin();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron cargar los lineamientos', 'error');
+    }
+  }
+
+  function renderGuidelinesAdmin() {
+    var data = state.guidelinesData;
+    if (!data) return;
+    var current = data.current;
+    if (current) {
+      $('guideline-current-meta').textContent = 'Versión ' + current.versionLabel +
+        (current.publishedAt ? ' · vigente desde ' + RC.time.dateTimeLabel(current.publishedAt, state.tz) : '');
+      $('guideline-current-content').innerHTML =
+        '<p class="field-hint">Aprobó: ' + escapeHtml(current.approvedBy || 'Sin registro') +
+        (current.approvalReference ? ' · Referencia: ' + escapeHtml(current.approvalReference) : '') + '</p>' +
+        '<div class="guideline-body guideline-scroll" id="guideline-current-body"></div>';
+      $('guideline-current-body').textContent = current.body;
+    } else {
+      $('guideline-current-meta').textContent = 'No hay una versión publicada';
+      $('guideline-current-content').innerHTML =
+        '<p class="empty">Aún no hay lineamientos publicados. Crea un borrador y publícalo cuando el área laboral lo apruebe.</p>';
+    }
+
+    var versions = data.versions || [];
+    if (!versions.length) {
+      $('guideline-versions-table').innerHTML =
+        '<p class="empty">Aún no hay versiones. Crea el primer borrador para comenzar.</p>';
+    } else {
+      $('guideline-versions-table').innerHTML = '<table class="data-table">' +
+        '<thead><tr><th scope="col">Versión</th><th scope="col">Título</th><th scope="col">Estado</th>' +
+        '<th scope="col">Publicada</th><th scope="col">Aprobación</th><th scope="col">Acción</th></tr></thead><tbody>' +
+        versions.map(function (version) {
+          var actions = '<button class="row-action" type="button" data-view-guideline="' + version.id + '">Ver</button>';
+          if (version.status === 'draft') {
+            actions += ' <button class="row-action" type="button" data-edit-guideline="' + version.id + '">Editar</button>' +
+              ' <button class="row-action" type="button" data-publish-guideline="' + version.id + '">Publicar</button>' +
+              ' <button class="row-action" type="button" data-remove-guideline="' + version.id + '">Eliminar</button>';
+          }
+          var approval = version.approvedBy
+            ? escapeHtml(version.approvedBy) + (version.approvalReference ? '<span class="cell-sub">' + escapeHtml(version.approvalReference) + '</span>' : '')
+            : '—';
+          return '<tr>' +
+            '<td class="tbl-employee">' + escapeHtml(version.versionLabel) + '</td>' +
+            '<td>' + escapeHtml(version.title) + '</td>' +
+            '<td>' + guidelineStatusLabel(version.status) + '</td>' +
+            '<td>' + (version.publishedAt ? escapeHtml(RC.time.dateTimeLabel(version.publishedAt, state.tz)) : '—') + '</td>' +
+            '<td>' + approval + '</td>' +
+            '<td>' + actions + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table>';
+    }
+
+    var summary = data.summary || {};
+    $('guideline-acceptances-sub').textContent = current
+      ? summary.accepted + ' de ' + summary.activeEmployees + ' empleados activos al día · ' +
+        summary.pending + ' pendientes · ' + summary.outdated + ' con versión anterior'
+      : 'Publica una versión para registrar acuses del personal.';
+    $('export-guideline-acceptances').hidden = !current;
+    var employees = data.employees || [];
+    if (!current) {
+      $('guideline-acceptances-table').innerHTML = '<p class="empty">No hay una versión vigente.</p>';
+    } else if (!employees.length) {
+      $('guideline-acceptances-table').innerHTML = '<p class="empty">No hay empleados registrados.</p>';
+    } else {
+      $('guideline-acceptances-table').innerHTML = '<table class="data-table">' +
+        '<thead><tr><th scope="col">Código</th><th scope="col">Empleado</th><th scope="col">Puesto</th>' +
+        '<th scope="col">Estado</th><th scope="col">Última versión aceptada</th><th scope="col">Fecha del acuse</th>' +
+        '<th scope="col">Hash del texto</th></tr></thead><tbody>' +
+        employees.map(function (employee) {
+          var last = employee.lastAcceptance;
+          return '<tr>' +
+            '<td class="mono">' + escapeHtml(employee.code) + '</td>' +
+            '<td class="tbl-employee">' + escapeHtml(employee.name) +
+              (employee.active ? '' : '<span class="cell-sub">Inactivo</span>') + '</td>' +
+            '<td>' + escapeHtml(employee.role || '—') + '</td>' +
+            '<td>' + guidelineEmployeeStatusLabel(employee.status) + '</td>' +
+            '<td>' + (last ? escapeHtml(last.versionLabel) : '—') + '</td>' +
+            '<td>' + (last ? escapeHtml(last.acceptedAt ? RC.time.dateTimeLabel(last.acceptedAt, state.tz) : '') : '—') + '</td>' +
+            '<td>' + (last && last.contentHash ? '<span class="mono" title="' + escapeHtml(last.contentHash) + '">' + escapeHtml(last.contentHash.slice(0, 12)) + '…</span>' : '—') + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table>';
+    }
+  }
+
+  function openGuidelineDialog(version) {
+    var editing = !!version;
+    $('guideline-dialog-title').textContent = editing ? 'Editar borrador' : 'Nuevo borrador';
+    $('guideline-id').value = editing ? version.id : '';
+    $('guideline-version-label').value = editing ? version.versionLabel : '';
+    $('guideline-title').value = editing ? version.title : 'Lineamientos internos de registro electrónico de jornada';
+    $('guideline-body').value = editing ? version.body : '';
+    setError('guideline-error', '');
+    openDialog('guideline-dialog');
+  }
+
+  async function saveGuidelineDraft(event) {
+    event.preventDefault();
+    var id = $('guideline-id').value;
+    var editing = !!id;
+    var versionLabel = $('guideline-version-label').value.trim();
+    var title = $('guideline-title').value.trim();
+    var content = $('guideline-body').value.trim();
+    if (!versionLabel) return setError('guideline-error', 'Indica la versión de los lineamientos');
+    if (!title) return setError('guideline-error', 'Indica el título de los lineamientos');
+    if (content.length < 20) return setError('guideline-error', 'Escribe el texto de los lineamientos (mínimo 20 caracteres)');
+    var saveButton = $('guideline-save');
+    saveButton.disabled = true;
+    setError('guideline-error', '');
+    try {
+      if (editing) await RC.api.patch('/api/admin/guidelines/' + encodeURIComponent(id), { versionLabel: versionLabel, title: title, body: content });
+      else await RC.api.post('/api/admin/guidelines', { versionLabel: versionLabel, title: title, body: content });
+      closeDialog('guideline-dialog');
+      RC.toast(editing ? 'Borrador actualizado' : 'Borrador creado');
+      await loadGuidelinesAdmin();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('guideline-error', error.message || 'No se pudo guardar el borrador');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  function openGuidelinePublishDialog(id) {
+    var version = ((state.guidelinesData || {}).versions || []).find(function (item) { return String(item.id) === String(id); });
+    if (!version) return;
+    $('guideline-publish-id').value = version.id;
+    $('guideline-publish-summary').textContent = 'Versión ' + version.versionLabel + ' · ' + version.title;
+    $('guideline-approved-by').value = '';
+    $('guideline-approval-reference').value = '';
+    $('guideline-approval-confirm').checked = false;
+    setError('guideline-publish-error', '');
+    openDialog('guideline-publish-dialog');
+  }
+
+  async function publishGuidelineVersion(event) {
+    event.preventDefault();
+    var id = $('guideline-publish-id').value;
+    var approvedBy = $('guideline-approved-by').value.trim();
+    var approvalReference = $('guideline-approval-reference').value.trim();
+    if (!approvedBy) return setError('guideline-publish-error', 'Indica quién aprobó los lineamientos');
+    if (!approvalReference) return setError('guideline-publish-error', 'Indica la referencia de la aprobación');
+    if (!$('guideline-approval-confirm').checked) {
+      return setError('guideline-publish-error', 'Confirma que el área laboral revisó y aprobó este texto');
+    }
+    var publishButton = $('guideline-publish-confirm');
+    publishButton.disabled = true;
+    setError('guideline-publish-error', '');
+    try {
+      await RC.api.post('/api/admin/guidelines/' + encodeURIComponent(id) + '/publish', {
+        legalApprovalConfirmed: true,
+        approvedBy: approvedBy,
+        approvalReference: approvalReference
+      });
+      closeDialog('guideline-publish-dialog');
+      RC.toast('Lineamientos publicados');
+      await loadGuidelinesAdmin();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      setError('guideline-publish-error', error.message || 'No se pudieron publicar los lineamientos');
+    } finally {
+      publishButton.disabled = false;
+    }
+  }
+
+  function viewGuidelineVersion(id) {
+    var version = ((state.guidelinesData || {}).versions || []).find(function (item) { return String(item.id) === String(id); });
+    if (!version) return;
+    $('guideline-view-title').textContent = version.title;
+    $('guideline-view-meta').textContent = 'Versión ' + version.versionLabel + ' · ' + guidelineStatusLabel(version.status) +
+      (version.approvedBy ? ' · Aprobó: ' + version.approvedBy : '');
+    $('guideline-view-body').textContent = version.body;
+    openDialog('guideline-view-dialog');
+  }
+
+  async function removeGuidelineVersion(id) {
+    var version = ((state.guidelinesData || {}).versions || []).find(function (item) { return String(item.id) === String(id); });
+    if (!version) return;
+    if (!window.confirm('¿Eliminar el borrador de la versión "' + version.versionLabel + '"? Esta acción no se puede deshacer.')) return;
+    try {
+      await RC.api.del('/api/admin/guidelines/' + encodeURIComponent(id));
+      RC.toast('Borrador eliminado');
+      await loadGuidelinesAdmin();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudo eliminar el borrador', 'error');
+    }
+  }
+
   /* ---------- audit ---------- */
 
   async function loadAudit() {
@@ -2620,6 +2860,18 @@
       case 'employee_group.updated':
       case 'employee_group.deleted':
         return [d.name, ((d.memberIds || []).length) + ' integrantes'].join(' · ');
+      case 'guideline.version.created':
+      case 'guideline.version.updated':
+      case 'guideline.version.deleted':
+      case 'guideline.version.published':
+        return [
+          d.versionLabel || '',
+          d.title || '',
+          d.approvedBy ? 'Aprobó: ' + d.approvedBy : '',
+          d.approvalReference || ''
+        ].filter(Boolean).join(' · ');
+      case 'guideline.accepted':
+        return [d.versionLabel || '', d.versionId ? 'Versión ' + d.versionId : ''].filter(Boolean).join(' · ');
       case 'channel.updated':
         return (d.channel === 'telegram' ? 'Telegram' : 'WhatsApp') + ': ' + (d.enabled ? 'activado' : 'desactivado');
       case 'telegram.broadcast':
@@ -2836,6 +3088,10 @@
         showCommunicationsSection(button.dataset.communicationsSection);
       });
     });
+    $('nav-compliance-toggle').addEventListener('click', toggleComplianceNav);
+    document.querySelectorAll('[data-compliance-section="lineamientos"]').forEach(function (button) {
+      button.addEventListener('click', function () { showView('cumplimiento'); });
+    });
 
     $('prev-week').addEventListener('click', function () {
       loadWeek(RC.time.addDaysKey(state.weekStart || state.currentWeekStart, -7));
@@ -3022,6 +3278,31 @@
       }
       var removeButton = event.target.closest('[data-remove-group]');
       if (removeButton) removeEmployeeGroup(removeButton.dataset.removeGroup);
+    });
+    $('add-guideline-btn').addEventListener('click', function () { openGuidelineDialog(null); });
+    $('guideline-form').addEventListener('submit', saveGuidelineDraft);
+    $('guideline-publish-form').addEventListener('submit', publishGuidelineVersion);
+    $('guideline-versions-table').addEventListener('click', function (event) {
+      var viewButton = event.target.closest('[data-view-guideline]');
+      if (viewButton) {
+        viewGuidelineVersion(viewButton.dataset.viewGuideline);
+        return;
+      }
+      var editButton = event.target.closest('[data-edit-guideline]');
+      if (editButton) {
+        var versionToEdit = ((state.guidelinesData || {}).versions || []).find(function (item) {
+          return String(item.id) === String(editButton.dataset.editGuideline);
+        });
+        if (versionToEdit) openGuidelineDialog(versionToEdit);
+        return;
+      }
+      var publishButton = event.target.closest('[data-publish-guideline]');
+      if (publishButton) {
+        openGuidelinePublishDialog(publishButton.dataset.publishGuideline);
+        return;
+      }
+      var removeButton = event.target.closest('[data-remove-guideline]');
+      if (removeButton) removeGuidelineVersion(removeButton.dataset.removeGuideline);
     });
     $('sites-table').addEventListener('click', function (event) {
       var button = event.target.closest('[data-edit-site]');

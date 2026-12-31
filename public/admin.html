@@ -93,6 +93,22 @@
           <button class="nav-subitem" type="button" data-communications-section="grupos">Grupos</button>
         </div>
         </div>
+        <div class="nav-group" id="nav-compliance-group">
+          <button class="nav-item nav-parent" id="nav-compliance-toggle" type="button" aria-expanded="false" aria-controls="nav-compliance-sub">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
+              <path d="m9 12 2 2 4-4"></path>
+            </svg>
+            Cumplimiento
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"></path>
+            </svg>
+          </button>
+          <div class="nav-sub" id="nav-compliance-sub" hidden>
+            <button class="nav-subitem" type="button" data-compliance-section="lineamientos">Lineamientos</button>
+            <a class="nav-subitem" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a>
+          </div>
+        </div>
         <button class="nav-item" type="button" data-view="bitacora">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 6h13M8 12h13M8 18h13"></path>
@@ -435,6 +451,53 @@
               <div class="table-wrap" id="groups-table"></div>
             </section>
           </div>
+        </section>
+
+        <!-- Cumplimiento -->
+        <section class="view" id="view-cumplimiento" data-view="cumplimiento" aria-labelledby="cumplimiento-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="cumplimiento-title">Lineamientos internos</h1>
+              <p class="page-sub">Versión vigente, aprobación y acuses del personal</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" id="add-guideline-btn" type="button">Nuevo borrador</button>
+            </div>
+          </header>
+
+          <section class="card" aria-labelledby="guideline-current-title">
+            <header class="card-head">
+              <div>
+                <h2 id="guideline-current-title">Versión vigente</h2>
+                <p class="card-sub" id="guideline-current-meta">Cargando…</p>
+              </div>
+            </header>
+            <div id="guideline-current-content"><p class="empty">Cargando…</p></div>
+            <p class="field-hint"><a href="/privacidad.html" target="_blank" rel="noopener">Ver aviso de privacidad</a></p>
+          </section>
+
+          <section class="card" aria-labelledby="guideline-versions-title">
+            <header class="card-head">
+              <div>
+                <h2 id="guideline-versions-title">Versiones</h2>
+                <p class="card-sub">Los borradores se pueden editar; las versiones publicadas quedan inmutables</p>
+              </div>
+            </header>
+            <div class="table-wrap" id="guideline-versions-table"></div>
+          </section>
+
+          <section class="card" aria-labelledby="guideline-acceptances-title">
+            <header class="card-head">
+              <div>
+                <h2 id="guideline-acceptances-title">Acuses del personal</h2>
+                <p class="card-sub" id="guideline-acceptances-sub"></p>
+              </div>
+              <div class="card-actions">
+                <a class="btn btn-sm" id="export-guideline-acceptances" href="/api/admin/guidelines/acceptances.csv" hidden>Acuses CSV</a>
+              </div>
+            </header>
+            <div class="table-wrap" id="guideline-acceptances-table"></div>
+          </section>
         </section>
 
         <!-- Bitácora -->
@@ -1097,6 +1160,82 @@
         <button class="btn btn-primary" id="group-save" type="submit">Guardar grupo</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="modal" id="guideline-dialog" aria-labelledby="guideline-dialog-title">
+    <form id="guideline-form" novalidate>
+      <div class="modal-head">
+        <h2 id="guideline-dialog-title">Nuevo borrador</h2>
+        <p>El borrador no es visible para el personal hasta que se publique y se confirme la aprobación laboral.</p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="guideline-id">
+        <div class="form-grid form-grid-2">
+          <label class="field" for="guideline-version-label">
+            <span class="field-label">Versión</span>
+            <input class="input" id="guideline-version-label" maxlength="30" autocomplete="off" placeholder="Ej. 1.0" required>
+          </label>
+          <label class="field" for="guideline-title">
+            <span class="field-label">Título</span>
+            <input class="input" id="guideline-title" maxlength="140" autocomplete="off" required>
+          </label>
+        </div>
+        <label class="field" for="guideline-body">
+          <span class="field-label">Texto de los lineamientos</span>
+          <textarea class="textarea" id="guideline-body" rows="14" maxlength="50000" required></textarea>
+        </label>
+        <p class="field-hint">Puedes editar mientras está en borrador. Al publicar, el texto queda inmutable y se pedirá el acuse al personal activo.</p>
+        <p class="form-error" id="guideline-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="guideline-save" type="submit">Guardar borrador</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="guideline-publish-dialog" aria-labelledby="guideline-publish-title">
+    <form id="guideline-publish-form" novalidate>
+      <div class="modal-head">
+        <h2 id="guideline-publish-title">Publicar lineamientos</h2>
+        <p id="guideline-publish-summary"></p>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="guideline-publish-id">
+        <p class="notice">La publicación reemplaza la versión vigente y pedirá un nuevo acuse a todo el personal activo. Esta acción no se puede deshacer.</p>
+        <label class="field" for="guideline-approved-by">
+          <span class="field-label">Persona o área que aprobó</span>
+          <input class="input" id="guideline-approved-by" maxlength="140" autocomplete="off" placeholder="Ej. Lic. María López, Jefa de RH" required>
+        </label>
+        <label class="field" for="guideline-approval-reference">
+          <span class="field-label">Referencia de la aprobación</span>
+          <input class="input" id="guideline-approval-reference" maxlength="240" autocomplete="off" placeholder="Ej. Acta 12/2026 del comité laboral" required>
+        </label>
+        <label class="checkbox-line" for="guideline-approval-confirm">
+          <input type="checkbox" id="guideline-approval-confirm">
+          <span>Confirmo que el área laboral revisó y aprobó este texto.</span>
+        </label>
+        <p class="field-hint">Esta confirmación queda guardada con la versión publicada; no sustituye la revisión legal de la empresa.</p>
+        <p class="form-error" id="guideline-publish-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="guideline-publish-confirm" type="submit">Publicar versión</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="guideline-view-dialog" aria-labelledby="guideline-view-title">
+    <div class="modal-head">
+      <h2 id="guideline-view-title"></h2>
+      <p id="guideline-view-meta"></p>
+    </div>
+    <div class="modal-body">
+      <div class="guideline-body guideline-view-body" id="guideline-view-body"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close>Cerrar</button>
+    </div>
   </dialog>
 </body>
 </html>

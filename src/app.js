@@ -1262,6 +1262,406 @@ async function createApplication(options = {}) {
       return { status: 200, body: { ok: true, already: !!result.already, acceptance: result.acceptance } };
     }
 
+    /* ---------- guideline versions and acknowledgments ---------- */
+
+    function guidelineContentHash(versionLabel, title, content) {
+      return crypto.createHash('sha256').update(JSON.stringify({ versionLabel, title, body: content }), 'utf8').digest('hex');
+    }
+
+    function guidelineVersionView(row) {
+      return {
+        id: row.id,
+        versionLabel: row.version_label,
+        title: row.title,
+        body: row.body,
+        contentHash: row.content_hash,
+        status: row.status,
+        approvedBy: row.approved_by || null,
+        approvalReference: row.approval_reference || null,
+        approvedAt: row.approved_at || null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        publishedAt: row.published_at || null,
+        retiredAt: row.retired_at || null
+      };
+    }
+
+    function guidelineAcceptanceView(row) {
+      return {
+        id: row.id,
+        employeeId: row.employee_id,
+        versionId: row.version_id,
+        versionLabel: row.version_label,
+        versionTitle: row.version_title || null,
+        versionStatus: row.version_status || null,
+        contentHash: row.content_hash,
+        acceptedAt: row.accepted_at,
+        ip: row.ip || null,
+        userAgent: row.user_agent || null,
+        method: row.method
+      };
+    }
+
+    function guidelineFields(body, existing) {
+      const source = existing || {};
+      const versionLabel = body.versionLabel !== undefined
+        ? textField(body.versionLabel, 'La versión de los lineamientos', { max: 30 })
+        : source.version_label;
+      const title = body.title !== undefined
+        ? textField(body.title, 'El título de los lineamientos', { max: 140 })
+        : source.title;
+      const content = body.body !== undefined
+        ? textField(body.body, 'El texto de los lineamientos', { max: 50000, min: 20 })
+        : source.body;
+      if (!versionLabel || !title || !content) throw new HttpError(400, 'invalid', 'Completa la versión, el título y el texto de los lineamientos');
+      return { versionLabel, title, content };
+    }
+
+    async function guidelineVersionById(companyId, id) {
+      const row = await db.prepare('SELECT * FROM guideline_versions WHERE company_id = ? AND id = ?').get(companyId, id);
+      return row ? guidelineVersionView(row) : null;
+    }
+
+    async function currentGuidelineVersion(companyId) {
+      return db.prepare(
+        "SELECT * FROM guideline_versions WHERE company_id = ? AND status = 'published' ORDER BY published_at DESC, id DESC LIMIT 1"
+      ).get(companyId);
+    }
+
+    async function employeeGuidelines(req) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const current = await currentGuidelineVersion(company.id);
+      const acceptanceRows = await db.prepare(
+        'SELECT * FROM guideline_acceptances WHERE company_id = ? AND employee_id = ? ORDER BY accepted_at DESC, id DESC'
+      ).all(company.id, employee.id);
+      const history = acceptanceRows.map(guidelineAcceptanceView);
+      const accepted = current ? history.find((item) => item.versionId === current.id) || null : null;
+      return {
+        status: 200,
+        body: {
+          current: current ? guidelineVersionView(current) : null,
+          accepted,
+          needsAcceptance: !!(current && !accepted),
+          history,
+          privacyUrl: '/privacidad.html'
+        }
+      };
+    }
+
+    async function employeeAcceptGuideline(req, body) {
+      const company = req.company;
+      const { employee } = await requireEmployee(req);
+      const versionId = parseId(body && body.versionId);
+      const hash = body && typeof body.hash === 'string' ? body.hash.trim() : '';
+      if (!versionId || !hash) throw new HttpError(400, 'invalid', 'La versión de los lineamientos no es válida');
+      const version = await db.prepare('SELECT * FROM guideline_versions WHERE company_id = ? AND id = ?').get(company.id, versionId);
+      if (!version) throw new HttpError(404, 'not_found', 'Versión de lineamientos no encontrada');
+      if (version.status !== 'published' || version.content_hash !== hash) {
+        throw new HttpError(409, 'stale', 'Los lineamientos cambiaron. Revisa la versión vigente y vuelve a aceptar');
+      }
+      const existing = await db.prepare(
+        'SELECT * FROM guideline_acceptances WHERE company_id = ? AND employee_id = ? AND version_id = ?'
+      ).get(company.id, employee.id, version.id);
+      if (existing) {
+        return { status: 200, body: { ok: true, already: true, acceptance: guidelineAcceptanceView(existing) } };
+      }
+      const nowMs = currentMs();
+      try {
+        await db.prepare(
+          'INSERT INTO guideline_acceptances (company_id, employee_id, version_id, version_label, content_hash, accepted_at, ip, user_agent, method) VALUES (?,?,?,?,?,?,?,?,?)'
+        ).run(company.id, employee.id, version.id, version.version_label, version.content_hash, nowMs, clientIp(req), userAgent(req), 'web');
+      } catch (error) {
+        if (!error || error.code !== '23505') throw error;
+        const raced = await db.prepare(
+          'SELECT * FROM guideline_acceptances WHERE company_id = ? AND employee_id = ? AND version_id = ?'
+        ).get(company.id, employee.id, version.id);
+        if (raced) return { status: 200, body: { ok: true, already: true, acceptance: guidelineAcceptanceView(raced) } };
+        throw error;
+      }
+      const inserted = await db.prepare(
+        'SELECT * FROM guideline_acceptances WHERE company_id = ? AND employee_id = ? AND version_id = ?'
+      ).get(company.id, employee.id, version.id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'employee',
+        actorId: employee.id,
+        actorLabel: employee.name,
+        action: 'guideline.accepted',
+        entity: 'guideline_acceptance',
+        entityId: String(inserted.id),
+        details: { versionId: version.id, versionLabel: version.version_label, contentHash: version.content_hash },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 200, body: { ok: true, already: false, acceptance: guidelineAcceptanceView(inserted) } };
+    }
+
+    async function adminGuidelines(req) {
+      const company = req.company;
+      await requireAdmin(req);
+      const versionRows = await db.prepare(
+        "SELECT * FROM guideline_versions WHERE company_id = ? ORDER BY CASE status WHEN 'draft' THEN 0 WHEN 'published' THEN 1 ELSE 2 END, COALESCE(published_at, updated_at) DESC, id DESC"
+      ).all(company.id);
+      const current = versionRows.find((row) => row.status === 'published') || null;
+      const acceptanceRows = await db.prepare(`
+        SELECT a.*, v.title AS version_title, v.status AS version_status
+        FROM guideline_acceptances a
+        JOIN guideline_versions v ON v.id = a.version_id AND v.company_id = a.company_id
+        WHERE a.company_id = ?
+        ORDER BY a.accepted_at DESC, a.id DESC
+      `).all(company.id);
+      const acceptances = acceptanceRows.map(guidelineAcceptanceView);
+      const byEmployee = new Map();
+      for (const acceptance of acceptances) {
+        const list = byEmployee.get(acceptance.employeeId) || [];
+        list.push(acceptance);
+        byEmployee.set(acceptance.employeeId, list);
+      }
+      const employees = await db.prepare(
+        'SELECT id, code, name, role, active FROM employees WHERE company_id = ? ORDER BY active DESC, LOWER(name) ASC, id ASC'
+      ).all(company.id);
+      const employeeStatuses = employees.map((employee) => {
+        const history = byEmployee.get(employee.id) || [];
+        const currentAcceptance = current ? history.find((item) => item.versionId === current.id) || null : null;
+        const lastAcceptance = history[0] || null;
+        let status = 'no_version';
+        if (current) status = currentAcceptance ? 'accepted' : lastAcceptance ? 'outdated' : 'pending';
+        return {
+          id: employee.id,
+          code: employee.code,
+          name: employee.name,
+          role: employee.role || '',
+          active: !!employee.active,
+          status,
+          currentAcceptance,
+          lastAcceptance
+        };
+      });
+      const active = employeeStatuses.filter((employee) => employee.active);
+      return {
+        status: 200,
+        body: {
+          versions: versionRows.map(guidelineVersionView),
+          current: current ? guidelineVersionView(current) : null,
+          employees: employeeStatuses,
+          summary: {
+            activeEmployees: active.length,
+            accepted: active.filter((employee) => employee.status === 'accepted').length,
+            outdated: active.filter((employee) => employee.status === 'outdated').length,
+            pending: active.filter((employee) => employee.status === 'pending').length
+          }
+        }
+      };
+    }
+
+    async function adminCreateGuideline(req, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const fields = guidelineFields(body || {});
+      if (await db.prepare(
+        'SELECT id FROM guideline_versions WHERE company_id = ? AND lower(version_label) = lower(?)'
+      ).get(company.id, fields.versionLabel)) {
+        throw new HttpError(409, 'duplicate', 'Ya existe una versión con esa etiqueta');
+      }
+      const nowMs = currentMs();
+      let id;
+      try {
+        const inserted = await db.prepare(
+          'INSERT INTO guideline_versions (company_id, version_label, title, body, content_hash, status, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id'
+        ).run(company.id, fields.versionLabel, fields.title, fields.content, guidelineContentHash(fields.versionLabel, fields.title, fields.content), 'draft', adminCtx.admin.id, nowMs, adminCtx.admin.id, nowMs);
+        id = inserted.lastInsertRowid;
+      } catch (error) {
+        if (error && error.code === '23505') throw new HttpError(409, 'duplicate', 'Ya existe una versión con esa etiqueta');
+        throw error;
+      }
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'guideline.version.created',
+        entity: 'guideline_version',
+        entityId: String(id),
+        details: { versionLabel: fields.versionLabel, title: fields.title, status: 'draft' },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 201, body: { version: await guidelineVersionById(company.id, id) } };
+    }
+
+    async function adminUpdateGuideline(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de lineamientos inválido');
+      const existing = await db.prepare('SELECT * FROM guideline_versions WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!existing) throw new HttpError(404, 'not_found', 'Versión de lineamientos no encontrada');
+      if (existing.status !== 'draft') {
+        throw new HttpError(409, 'immutable', 'Una versión publicada o histórica no se puede editar; crea una nueva versión');
+      }
+      const fields = guidelineFields(body || {}, existing);
+      if (await db.prepare(
+        'SELECT id FROM guideline_versions WHERE company_id = ? AND lower(version_label) = lower(?) AND id <> ?'
+      ).get(company.id, fields.versionLabel, id)) {
+        throw new HttpError(409, 'duplicate', 'Ya existe una versión con esa etiqueta');
+      }
+      const nowMs = currentMs();
+      try {
+        await db.prepare(
+          'UPDATE guideline_versions SET version_label = ?, title = ?, body = ?, content_hash = ?, updated_by = ?, updated_at = ? WHERE company_id = ? AND id = ?'
+        ).run(fields.versionLabel, fields.title, fields.content, guidelineContentHash(fields.versionLabel, fields.title, fields.content), adminCtx.admin.id, nowMs, company.id, id);
+      } catch (error) {
+        if (error && error.code === '23505') throw new HttpError(409, 'duplicate', 'Ya existe una versión con esa etiqueta');
+        throw error;
+      }
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'guideline.version.updated',
+        entity: 'guideline_version',
+        entityId: String(id),
+        details: { versionLabel: fields.versionLabel, title: fields.title, previousVersionLabel: existing.version_label, previousTitle: existing.title },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      return { status: 200, body: { version: await guidelineVersionById(company.id, id) } };
+    }
+
+    async function adminDeleteGuideline(req, params) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de lineamientos inválido');
+      const existing = await db.prepare('SELECT * FROM guideline_versions WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!existing) throw new HttpError(404, 'not_found', 'Versión de lineamientos no encontrada');
+      if (existing.status !== 'draft') {
+        throw new HttpError(409, 'immutable', 'Una versión publicada o histórica no se puede eliminar');
+      }
+      await db.prepare('DELETE FROM guideline_versions WHERE company_id = ? AND id = ?').run(company.id, id);
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'guideline.version.deleted',
+        entity: 'guideline_version',
+        entityId: String(id),
+        details: { versionLabel: existing.version_label, title: existing.title },
+        ip: clientIp(req),
+        at: currentMs()
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    async function adminPublishGuideline(req, params, body) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const id = parseId(params.id);
+      if (!id) throw new HttpError(400, 'invalid', 'Id de lineamientos inválido');
+      const existing = await db.prepare('SELECT * FROM guideline_versions WHERE company_id = ? AND id = ?').get(company.id, id);
+      if (!existing) throw new HttpError(404, 'not_found', 'Versión de lineamientos no encontrada');
+      if (existing.status !== 'draft') throw new HttpError(409, 'immutable', 'Solo una versión en borrador puede publicarse');
+      if (!body || body.legalApprovalConfirmed !== true) {
+        throw new HttpError(400, 'invalid', 'Confirma que el área laboral revisó y aprobó este texto antes de publicar');
+      }
+      const approvedBy = textField(body.approvedBy, 'La persona o área que aprobó los lineamientos', { max: 140 });
+      const approvalReference = textField(body.approvalReference, 'La referencia de aprobación', { max: 240 });
+      const nowMs = currentMs();
+      let previous = null;
+      await db.tx(async (tx) => {
+        previous = await tx.prepare("SELECT id, version_label FROM guideline_versions WHERE company_id = ? AND status = 'published'").get(company.id) || null;
+        await tx.prepare("UPDATE guideline_versions SET status = 'retired', retired_at = ?, updated_by = ?, updated_at = ? WHERE company_id = ? AND status = 'published'")
+          .run(nowMs, adminCtx.admin.id, nowMs, company.id);
+        await tx.prepare(
+          "UPDATE guideline_versions SET status = 'published', approved_by = ?, approval_reference = ?, approved_at = ?, published_by = ?, published_at = ?, updated_by = ?, updated_at = ? WHERE company_id = ? AND id = ?"
+        ).run(approvedBy, approvalReference, nowMs, adminCtx.admin.id, nowMs, adminCtx.admin.id, nowMs, company.id, id);
+        await domain.writeAudit(tx, {
+          companyId: company.id,
+          actorType: 'admin',
+          actorId: adminCtx.admin.id,
+          actorLabel: adminCtx.admin.username,
+          action: 'guideline.version.published',
+          entity: 'guideline_version',
+          entityId: String(id),
+          details: {
+            versionLabel: existing.version_label,
+            title: existing.title,
+            previousVersionId: previous ? previous.id : null,
+            previousVersionLabel: previous ? previous.version_label : null,
+            approvedBy,
+            approvalReference
+          },
+          ip: clientIp(req),
+          at: nowMs
+        });
+      });
+      return { status: 200, body: { version: await guidelineVersionById(company.id, id) } };
+    }
+
+    async function adminGuidelineAcceptancesExport(req, res) {
+      const company = req.company;
+      const adminCtx = await requireAdmin(req);
+      const nowMs = currentMs();
+      const current = await currentGuidelineVersion(company.id);
+      const rows = await db.prepare(`
+        SELECT a.*, e.code AS employee_code, e.name AS employee_name, e.role AS employee_role, e.active AS employee_active,
+          v.title AS version_title, v.status AS version_status, v.approved_by, v.approval_reference, v.approved_at
+        FROM guideline_acceptances a
+        JOIN employees e ON e.id = a.employee_id AND e.company_id = a.company_id
+        JOIN guideline_versions v ON v.id = a.version_id AND v.company_id = a.company_id
+        WHERE a.company_id = ?
+        ORDER BY a.accepted_at DESC, a.id DESC
+      `).all(company.id);
+      const lines = [[
+        'ID de acuse', 'Código', 'Empleado', 'Puesto', 'Activo', 'Versión aceptada', 'Título',
+        'Fecha de aceptación', 'Método', 'IP', 'Agente', 'Hash del texto', 'Estado de la versión',
+        'Aprobó', 'Referencia de aprobación', 'Fecha de aprobación', 'Versión vigente'
+      ].join(';')];
+      for (const row of rows) {
+        lines.push([
+          row.id,
+          row.employee_code,
+          row.employee_name,
+          row.employee_role || '',
+          row.employee_active ? 'Sí' : 'No',
+          row.version_label,
+          row.version_title || '',
+          new Date(row.accepted_at).toISOString(),
+          row.method,
+          row.ip || '',
+          row.user_agent || '',
+          row.content_hash,
+          row.version_status,
+          row.approved_by || '',
+          row.approval_reference || '',
+          row.approved_at ? new Date(row.approved_at).toISOString() : '',
+          current && row.version_id === current.id ? 'Sí' : 'No'
+        ].map(csvField).join(';'));
+      }
+      const csv = '\uFEFF' + lines.join('\r\n');
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: 'admin',
+        actorId: adminCtx.admin.id,
+        actorLabel: adminCtx.admin.username,
+        action: 'export.csv',
+        entity: 'export',
+        entityId: 'guideline_acceptances',
+        details: { type: 'guideline_acceptances', acceptances: rows.length },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="tlapo_acuses_lineamientos_' + new Date(nowMs).toISOString().slice(0, 10) + '.csv"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(csv);
+      return null;
+    }
+
     async function employeeChangePin(req, body) {
       const company = req.company;
       const employeeCtx = await requireEmployee(req);
@@ -4638,14 +5038,22 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/me/punch'), scope: 'tenant', handler: async (ctx) => employeePunch(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/me/report'), scope: 'tenant', handler: async (ctx) => employeeReport(ctx.req, ctx.url) },
       { method: 'POST', pattern: compilePattern('/api/me/report/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptReport(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/me/guidelines'), scope: 'tenant', handler: async (ctx) => employeeGuidelines(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/me/guidelines/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptGuideline(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/me/pin'), scope: 'tenant', handler: async (ctx) => employeeChangePin(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/kiosk/branding'), scope: 'tenant', handler: async (ctx) => kioskBranding(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/kiosk/punch'), scope: 'tenant', handler: async (ctx) => kioskPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/week'), scope: 'tenant', handler: async (ctx) => adminWeek(ctx.req, ctx.url) },
       { method: 'GET', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminEmployees(ctx.req) },
-        { method: 'POST', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminCreateEmployee(ctx.req, await readJson(ctx.req)) },
-        { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
-        { method: 'POST', pattern: compilePattern('/api/admin/employees/:id/revoke-links'), scope: 'tenant', handler: async (ctx) => adminRevokeEmployeeLinks(ctx.req, ctx.params) },
+      { method: 'POST', pattern: compilePattern('/api/admin/employees'), scope: 'tenant', handler: async (ctx) => adminCreateEmployee(ctx.req, await readJson(ctx.req)) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'POST', pattern: compilePattern('/api/admin/employees/:id/revoke-links'), scope: 'tenant', handler: async (ctx) => adminRevokeEmployeeLinks(ctx.req, ctx.params) },
+      { method: 'GET', pattern: compilePattern('/api/admin/guidelines'), scope: 'tenant', handler: async (ctx) => adminGuidelines(ctx.req) },
+      { method: 'POST', pattern: compilePattern('/api/admin/guidelines'), scope: 'tenant', handler: async (ctx) => adminCreateGuideline(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/admin/guidelines/acceptances.csv'), scope: 'tenant', handler: async (ctx) => adminGuidelineAcceptancesExport(ctx.req, ctx.res) },
+      { method: 'PATCH', pattern: compilePattern('/api/admin/guidelines/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateGuideline(ctx.req, ctx.params, await readJson(ctx.req)) },
+      { method: 'DELETE', pattern: compilePattern('/api/admin/guidelines/:id'), scope: 'tenant', handler: async (ctx) => adminDeleteGuideline(ctx.req, ctx.params) },
+      { method: 'POST', pattern: compilePattern('/api/admin/guidelines/:id/publish'), scope: 'tenant', handler: async (ctx) => adminPublishGuideline(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches'), scope: 'tenant', handler: async (ctx) => adminCreateManualPunch(ctx.req, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/void'), scope: 'tenant', handler: async (ctx) => adminVoidPunch(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/punches/:id/regularize'), scope: 'tenant', handler: async (ctx) => adminRegularizeAlternativePunch(ctx.req, ctx.params, await readJson(ctx.req)) },

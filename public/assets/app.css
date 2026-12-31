@@ -228,6 +228,7 @@ svg { display: block; }
 .nav-parent[aria-expanded="false"] .nav-chevron { transform: rotate(-90deg); }
 .nav-sub { display: flex; flex-direction: column; gap: 2px; margin: 0 0 0 19px; padding-left: 10px; border-left: 1px solid var(--line); }
 .nav-subitem {
+  display: block;
   width: 100%;
   min-height: 30px;
   padding: 4px 10px;
@@ -240,6 +241,7 @@ svg { display: block; }
   font-weight: 500;
   line-height: 1.25;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 120ms var(--ease);
 }
@@ -601,6 +603,11 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .group-transfer-controls { display: flex; flex-direction: column; gap: 8px; align-self: center; }
 .group-transfer-controls .btn { min-width: 112px; justify-content: center; white-space: nowrap; }
 .group-transfer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+#guideline-dialog, #guideline-publish-dialog, #guideline-view-dialog { width: min(96vw, 760px); max-height: 92vh; overflow-y: auto; }
+.guideline-body { font-size: 13.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.guideline-scroll { max-height: 280px; overflow-y: auto; padding-right: 8px; }
+.guideline-view-body { max-height: 60vh; overflow-y: auto; }
+.guideline-ack { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 20px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
 .channel-link-box { margin-bottom: 16px; }
 .channel-link-box p { margin: 8px 0 0; color: var(--ink-2); line-height: 1.55; }
 .channel-link-box .mono { color: var(--ink); word-break: break-all; }

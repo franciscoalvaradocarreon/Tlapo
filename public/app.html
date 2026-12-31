@@ -56,6 +56,13 @@
           </svg>
           Canales
         </a>
+        <a href="#lineamientos" class="nav-item" data-view="lineamientos">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <path d="M14 2v6h6M8 13h8M8 17h8M8 9h2"></path>
+          </svg>
+          Lineamientos
+        </a>
       </nav>
 
       <div class="sidebar-foot">
@@ -96,6 +103,15 @@
 
     <main class="content">
       <div class="content-inner">
+        <div class="accept-card" id="guideline-accept-banner" hidden>
+          <div class="accept-copy">
+            <strong id="guideline-banner-title">Lineamientos pendientes de aceptar</strong>
+            <span id="guideline-banner-sub"></span>
+          </div>
+          <div class="accept-actions">
+            <button class="btn btn-primary" id="guideline-banner-btn" type="button">Revisar lineamientos</button>
+          </div>
+        </div>
         <section class="view" id="view-checar" data-view="checar" aria-labelledby="checar-title">
           <header class="page-head">
             <div>
@@ -237,6 +253,16 @@
           <div class="channel-grid" id="employee-channel-options" role="group" aria-label="Canales de mensajería"></div>
 
           <p class="field-hint">La app y el kiosco funcionan siempre, sin importar estos canales.</p>
+        </section>
+
+        <section class="view" id="view-lineamientos" data-view="lineamientos" aria-labelledby="lineamientos-title" hidden>
+          <header class="page-head">
+            <div>
+              <h1 id="lineamientos-title">Lineamientos</h1>
+              <p class="page-sub">Consulta y acusa la versión vigente de tu empresa</p>
+            </div>
+          </header>
+          <div id="employee-guideline-content" aria-live="polite"><p class="empty">Cargando…</p></div>
         </section>
       </div>
     </main>

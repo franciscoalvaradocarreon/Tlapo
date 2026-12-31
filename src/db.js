@@ -20,6 +20,8 @@ const RLS_TABLES = [
   'employee_group_members',
   'employee_groups',
   'employees',
+  'guideline_acceptances',
+  'guideline_versions',
   'incident_types',
   'incidents',
   'integrity_heads',
@@ -375,6 +377,51 @@ CREATE TABLE IF NOT EXISTS acceptances (
   FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_acceptances_employee_period ON acceptances(company_id, employee_id, period_start);
+
+CREATE TABLE IF NOT EXISTS guideline_versions (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  version_label TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  approved_by TEXT,
+  approval_reference TEXT,
+  approved_at BIGINT,
+  created_by BIGINT,
+  created_at BIGINT NOT NULL,
+  updated_by BIGINT,
+  updated_at BIGINT NOT NULL,
+  published_by BIGINT,
+  published_at BIGINT,
+  retired_at BIGINT,
+  UNIQUE (company_id, id),
+  FOREIGN KEY (company_id, created_by) REFERENCES admins(company_id, id),
+  FOREIGN KEY (company_id, updated_by) REFERENCES admins(company_id, id),
+  FOREIGN KEY (company_id, published_by) REFERENCES admins(company_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_guideline_versions_label ON guideline_versions(company_id, lower(version_label));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_guideline_versions_one_published ON guideline_versions(company_id) WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS idx_guideline_versions_company ON guideline_versions(company_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS guideline_acceptances (
+  id BIGSERIAL PRIMARY KEY,
+  company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id BIGINT NOT NULL,
+  version_id BIGINT NOT NULL,
+  version_label TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  accepted_at BIGINT NOT NULL,
+  ip TEXT,
+  user_agent TEXT,
+  method TEXT NOT NULL DEFAULT 'web',
+  UNIQUE (company_id, employee_id, version_id),
+  FOREIGN KEY (company_id, employee_id) REFERENCES employees(company_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id, version_id) REFERENCES guideline_versions(company_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_guideline_acceptances_employee ON guideline_acceptances(company_id, employee_id, accepted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_guideline_acceptances_version ON guideline_acceptances(company_id, version_id, accepted_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_log (
   id BIGSERIAL PRIMARY KEY,

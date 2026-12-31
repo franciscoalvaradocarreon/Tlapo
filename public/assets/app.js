@@ -8,6 +8,7 @@
     overview: null,
     weekStart: null,
     weekReport: null,
+    guidelines: null,
     view: 'checar',
     lastDayKey: null,
     busy: false,
@@ -64,8 +65,105 @@
     });
   }
 
+  function renderGuidelineBanner() {
+    var info = state.guidelines;
+    var banner = $('guideline-accept-banner');
+    if (!info || !info.current || !info.needsAcceptance) {
+      banner.hidden = true;
+      return;
+    }
+    banner.hidden = false;
+    $('guideline-banner-sub').textContent = 'Tu empresa publicó la versión ' +
+      info.current.versionLabel + ' de los lineamientos internos.';
+  }
+
+  function renderGuidelines() {
+    var box = $('employee-guideline-content');
+    var info = state.guidelines;
+    if (!info) {
+      box.innerHTML = '<p class="empty">Cargando…</p>';
+      return;
+    }
+    var current = info.current;
+    var privacy = '<p class="field-hint"><a href="/privacidad.html" target="_blank" rel="noopener">Ver aviso de privacidad</a></p>';
+    if (!current) {
+      box.innerHTML = '<section class="card"><p class="empty">Tu empresa aún no ha publicado lineamientos internos de registro electrónico de jornada.</p>' +
+        privacy + '</section>';
+      return;
+    }
+    var accepted = info.accepted;
+    var html = '<section class="card">' +
+      '<header class="card-head"><div><h2>' + RC.escapeHtml(current.title) + '</h2>' +
+      '<p class="card-sub">Versión ' + RC.escapeHtml(current.versionLabel) +
+      (current.publishedAt ? ' · vigente desde ' + RC.escapeHtml(RC.time.dateTimeLabel(current.publishedAt, state.tz)) : '') +
+      '</p></div></header>' +
+      (current.approvedBy ? '<p class="field-hint">Aprobó: ' + RC.escapeHtml(current.approvedBy) +
+        (current.approvalReference ? ' · Referencia: ' + RC.escapeHtml(current.approvalReference) : '') + '</p>' : '') +
+      '<div class="guideline-body" id="employee-guideline-body"></div>' +
+      '<div class="guideline-ack">' +
+      (accepted
+        ? '<div class="accept-copy"><strong>Acuse registrado</strong><span>Aceptaste esta versión el ' +
+          RC.escapeHtml(RC.time.dateTimeLabel(accepted.acceptedAt, state.tz)) + '.</span></div>'
+        : '<div class="accept-copy"><strong>Acuse pendiente</strong><span>Lee los lineamientos y confirma que los conoces.</span></div>' +
+          '<div class="accept-actions"><button class="btn btn-primary" id="employee-guideline-accept" type="button">He leído y acepto</button></div>') +
+      '</div>' + privacy + '</section>';
+    var history = info.history || [];
+    if (history.length) {
+      html += '<section class="card"><header class="card-head"><div><h2>Historial de acuses</h2>' +
+        '<p class="card-sub">Versiones que has aceptado</p></div></header>' +
+        '<div class="table-wrap compact"><table class="data-table"><thead><tr><th scope="col">Versión</th>' +
+        '<th scope="col">Fecha</th><th scope="col">Estado</th></tr></thead><tbody>' +
+        history.map(function (item) {
+          return '<tr><td>' + RC.escapeHtml(item.versionLabel) + '</td><td>' +
+            RC.escapeHtml(RC.time.dateTimeLabel(item.acceptedAt, state.tz)) + '</td><td>' +
+            (current && item.versionId === current.id ? 'Vigente' : 'Histórica') + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div></section>';
+    }
+    box.innerHTML = html;
+    var body = $('employee-guideline-body');
+    if (body) body.textContent = current.body;
+  }
+
+  async function loadGuidelines() {
+    try {
+      state.guidelines = await RC.api.get('/api/me/guidelines');
+      renderGuidelineBanner();
+      if (state.view === 'lineamientos') renderGuidelines();
+      return state.guidelines;
+    } catch (error) {
+      if (handleAuth(error)) return null;
+      renderGuidelineBanner();
+      if (state.view === 'lineamientos') {
+        $('employee-guideline-content').innerHTML = '<p class="notice">No se pudieron cargar los lineamientos. Intenta de nuevo más tarde.</p>';
+      }
+      RC.toast(error.message || 'No se pudieron cargar los lineamientos', 'error');
+      return null;
+    }
+  }
+
+  async function acceptGuidelines(button) {
+    var info = state.guidelines;
+    if (!info || !info.current || !info.needsAcceptance) return;
+    if (button) button.disabled = true;
+    try {
+      var result = await RC.api.post('/api/me/guidelines/accept', {
+        versionId: info.current.id,
+        hash: info.current.contentHash
+      });
+      RC.toast(result.already ? 'Ya habías aceptado esta versión' : 'Lineamientos aceptados');
+      await loadGuidelines();
+    } catch (error) {
+      if (handleAuth(error)) return;
+      RC.toast(error.message || 'No se pudieron aceptar los lineamientos', 'error');
+      await loadGuidelines();
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function showView(view) {
-    var target = view === 'semana' ? 'semana' : view === 'canales' ? 'canales' : 'checar';
+    var target = view === 'semana' ? 'semana' : view === 'canales' ? 'canales' : view === 'lineamientos' ? 'lineamientos' : 'checar';
     state.view = target;
     if (target !== 'canales') clearChannelLinkPrompt();
     document.querySelectorAll('.view').forEach(function (el) {
@@ -83,6 +181,9 @@
     } else if (target === 'canales') {
       if (!state.channels) renderChannelsLoading();
       loadChannels();
+    } else if (target === 'lineamientos') {
+      if (!state.guidelines) renderGuidelines();
+      loadGuidelines();
     } else {
       renderChecar();
     }
@@ -773,6 +874,14 @@
     });
     $('pin-btn').addEventListener('click', openPinDialog);
     $('pin-form').addEventListener('submit', changePin);
+    $('guideline-banner-btn').addEventListener('click', function () {
+      window.location.hash = 'lineamientos';
+      showView('lineamientos');
+    });
+    $('employee-guideline-content').addEventListener('click', function (event) {
+      var button = event.target.closest('#employee-guideline-accept');
+      if (button) acceptGuidelines(button);
+    });
     document.querySelectorAll('#pin-dialog [data-close]').forEach(function (button) {
       button.addEventListener('click', function () { $('pin-dialog').close(); });
     });
@@ -817,11 +926,14 @@
 
     setupInstall();
     window.addEventListener('hashchange', function () {
-      showView(window.location.hash === '#semana' ? 'semana' : window.location.hash === '#canales' ? 'canales' : 'checar');
+      showView(window.location.hash === '#semana' ? 'semana' : window.location.hash === '#canales' ? 'canales' :
+        window.location.hash === '#lineamientos' ? 'lineamientos' : 'checar');
     });
 
     await loadOverview();
-    var startView = window.location.hash === '#semana' ? 'semana' : window.location.hash === '#canales' ? 'canales' : 'checar';
+    await loadGuidelines();
+    var startView = window.location.hash === '#semana' ? 'semana' : window.location.hash === '#canales' ? 'canales' :
+      window.location.hash === '#lineamientos' ? 'lineamientos' : 'checar';
     $('app-root').hidden = false;
     showView(startView);
     tick();

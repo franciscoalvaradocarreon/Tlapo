@@ -13,6 +13,8 @@ const expectedTables = [
   'employee_group_members',
   'employee_groups',
   'employees',
+  'guideline_acceptances',
+  'guideline_versions',
   'incident_types',
   'incidents',
   'platform_admins',
