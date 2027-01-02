@@ -11,7 +11,7 @@ La jornada efectiva de un empleado se resuelve en este orden:
 3. Jornada general de la empresa (`settings.workday_policy`).
 4. Valores predeterminados de Tlapo.
 
-Se configura en **Administración → Asistencia → Jornada y turnos → Configurar jornada**, eligiendo el ámbito (empresa, centro o empleado). Los campos son:
+Se configura en **Administración → Asistencia → Jornada**, eligiendo el ámbito (empresa, centro o empleado). Los campos son:
 
 | Campo | Significado | Predeterminado |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Los valores predeterminados son una configuración inicial editable, no una decl
 
 ### Turnos y rotación mensual
 
-En **Administración → Asistencia → Jornada y turnos → Turnos y rotación** se puede definir un catálogo de turnos y asignar rotaciones mensuales:
+En **Administración → Asistencia → Turnos** se puede definir un catálogo de turnos y asignar rotaciones mensuales:
 
 - Cada turno tiene nombre, hora de inicio, hora de fin, días laborables, horas ordinarias del turno, orden y estado. Si la hora de fin es menor que la de inicio, el turno cruza medianoche.
 - El ciclo de una rotación usa **todos los turnos activos en el orden indicado**; por ejemplo, `Turno 1 → Turno 2 → Turno 3` o `Turno 1 → Turno 2`.

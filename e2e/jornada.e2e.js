@@ -50,16 +50,18 @@ test('jornada: configuración, descanso, incidencia y desglose en Mi semana', as
 
     await page.locator('[data-attendance-section="jornada"]').click();
     await expect(page.locator('#asistencia-jornada')).toBeVisible();
-    await page.locator('#workday-btn').click();
-    await expect(page.locator('#workday-dialog')).toBeVisible();
+    await expect(page.locator('#workday-form')).toBeVisible();
     await expect(page.locator('#workday-scope option[value="site:' + site.id + '"]')).toHaveCount(1);
     await expect(page.locator('#workday-scope option[value="employee:' + employee.id + '"]')).toHaveCount(1);
     await page.locator('#workday-daily-hours').fill('6');
     await page.locator('#workday-weekly-hours').fill('30');
     await page.locator('#workday-double-hours').fill('9');
     await page.locator('#workday-warning-hours').fill('2');
+    const workdaySaved = page.waitForResponse((response) =>
+      response.url().includes('/api/admin/workday-policy') && response.request().method() === 'PATCH');
     await page.locator('#workday-save').click();
-    await expect(page.locator('#workday-dialog')).toBeHidden();
+    await workdaySaved;
+    await expect(page.locator('#workday-form')).toBeVisible();
 
     await page.locator('[data-attendance-section="descansos"]').click();
     await expect(page.locator('#add-break-btn')).toBeVisible();

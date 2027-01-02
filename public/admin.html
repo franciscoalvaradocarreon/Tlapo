@@ -52,7 +52,8 @@
           <button class="nav-subitem is-active" type="button" data-attendance-section="semana" aria-current="page">Semana</button>
           <button class="nav-subitem" type="button" data-attendance-section="descansos">Descansos</button>
           <button class="nav-subitem" type="button" data-attendance-section="incidencias">Incidencias</button>
-          <button class="nav-subitem" type="button" data-attendance-section="jornada">Jornada y turnos</button>
+          <button class="nav-subitem" type="button" data-attendance-section="jornada">Jornada</button>
+          <button class="nav-subitem" type="button" data-attendance-section="turnos">Turnos</button>
         </div>
         </div>
         <button class="nav-item" type="button" data-view="empleados">
@@ -164,8 +165,6 @@
               <p class="page-sub" id="asistencia-sub">Registro semanal de checados</p>
             </div>
             <div class="page-actions">
-              <button class="btn" id="workday-btn" type="button" hidden>Configurar jornada</button>
-              <button class="btn" id="page-shifts-btn" type="button" hidden>Turnos y rotación</button>
               <button class="btn" id="add-break-btn" type="button" hidden>Agregar descanso</button>
               <button class="btn" id="add-incident-btn" type="button" hidden>Agregar incidencia</button>
               <button class="btn btn-primary" id="add-punch-btn" type="button">Agregar registro</button>
@@ -229,26 +228,121 @@
             </div>
           </section>
 
-          <div class="jornada-grid" id="asistencia-jornada" hidden>
-            <section class="card" aria-labelledby="jornada-rules-title">
+          <div id="asistencia-jornada" class="attendance-settings" hidden>
+            <section class="card" aria-labelledby="workday-panel-title">
               <header class="card-head">
                 <div>
-                  <h2 id="jornada-rules-title">Reglas de jornada</h2>
-                  <p class="card-sub">Horas ordinarias, extraordinarias, avisos y descansos</p>
+                  <h2 id="workday-panel-title">Reglas de jornada</h2>
+                  <p class="card-sub">Define horas ordinarias, límites de horas extraordinarias y el horario de referencia</p>
                 </div>
               </header>
-              <p class="field-hint">Definen los topes con los que se clasifica el tiempo trabajado. La jornada se hereda por empleado, luego su centro asignado y después la empresa; sin configuración se usan los valores predeterminados de Tlapo.</p>
-              <p class="field-hint">Los topes son configurables y deben validarse con el área legal antes de usarse en producción.</p>
+              <form id="workday-form" novalidate>
+                <label class="field" for="workday-scope">
+                  <span class="field-label">Ámbito</span>
+                  <select class="select" id="workday-scope"></select>
+                  <span class="field-hint" id="workday-scope-hint"></span>
+                </label>
+                <div class="form-grid form-grid-2">
+                  <label class="field" for="workday-daily-hours">
+                    <span class="field-label">Horas ordinarias por día</span>
+                    <input class="input" id="workday-daily-hours" type="number" min="0.25" max="24" step="0.25" required>
+                  </label>
+                  <label class="field" for="workday-weekly-hours">
+                    <span class="field-label">Horas ordinarias por semana</span>
+                    <input class="input" id="workday-weekly-hours" type="number" min="0.25" max="168" step="0.25" required>
+                  </label>
+                  <label class="field" for="workday-double-hours">
+                    <span class="field-label">Horas extra con pago doble por semana</span>
+                    <input class="input" id="workday-double-hours" type="number" min="0" max="168" step="0.25" required>
+                  </label>
+                  <label class="field" for="workday-warning-hours">
+                    <span class="field-label">Aviso de horas extra diarias</span>
+                    <input class="input" id="workday-warning-hours" type="number" min="0" max="24" step="0.25" required>
+                  </label>
+                </div>
+                <div class="field">
+                  <span class="field-label">Días laborables</span>
+                  <div class="workday-days">
+                    <label class="checkbox-line" for="workday-day-1"><input type="checkbox" id="workday-day-1"><span>Lun</span></label>
+                    <label class="checkbox-line" for="workday-day-2"><input type="checkbox" id="workday-day-2"><span>Mar</span></label>
+                    <label class="checkbox-line" for="workday-day-3"><input type="checkbox" id="workday-day-3"><span>Mié</span></label>
+                    <label class="checkbox-line" for="workday-day-4"><input type="checkbox" id="workday-day-4"><span>Jue</span></label>
+                    <label class="checkbox-line" for="workday-day-5"><input type="checkbox" id="workday-day-5"><span>Vie</span></label>
+                    <label class="checkbox-line" for="workday-day-6"><input type="checkbox" id="workday-day-6"><span>Sáb</span></label>
+                    <label class="checkbox-line" for="workday-day-7"><input type="checkbox" id="workday-day-7"><span>Dom</span></label>
+                  </div>
+                </div>
+                <div class="form-grid form-grid-2">
+                  <label class="field" for="workday-start">
+                    <span class="field-label">Inicio de horario de referencia</span>
+                    <input class="input" id="workday-start" type="time" required>
+                  </label>
+                  <label class="field" for="workday-end">
+                    <span class="field-label">Fin de horario de referencia</span>
+                    <input class="input" id="workday-end" type="time" required>
+                  </label>
+                </div>
+                <p class="field-hint">La jornada se hereda por empleado, luego su centro asignado y después la empresa; sin configuración se usan los valores predeterminados de Tlapo. Los descansos capturados se restan antes de clasificar el tiempo. Las horas extra se muestran como dobles hasta el límite semanal configurado y triples en el exceso; el aviso diario señala posibles excesos. Confirma estos topes con tu asesor laboral antes de usarlos en producción.</p>
+                <p class="form-error" id="workday-error" role="alert" hidden></p>
+                <div class="panel-form-actions">
+                  <button class="btn" id="workday-clear" type="button">Quitar configuración propia</button>
+                  <button class="btn btn-primary" id="workday-save" type="submit">Guardar jornada</button>
+                </div>
+              </form>
             </section>
-            <section class="card" aria-labelledby="jornada-shifts-title">
+          </div>
+
+          <div id="asistencia-turnos" class="attendance-settings" hidden>
+            <section class="card" aria-labelledby="shifts-list-title">
               <header class="card-head">
                 <div>
-                  <h2 id="jornada-shifts-title">Turnos y rotación</h2>
-                  <p class="card-sub">Catálogo de turnos y ciclos mensuales por empleado</p>
+                  <h2 id="shifts-list-title">Turnos</h2>
+                  <p class="card-sub">El ciclo usa todos los turnos activos en el orden indicado</p>
+                </div>
+                <button class="btn btn-sm" id="add-shift-btn" type="button">Agregar turno</button>
+              </header>
+              <div class="table-wrap" id="shifts-table"></div>
+              <p class="field-hint">Los cambios al catálogo aplican a rotaciones nuevas; las rotaciones ya asignadas conservan una copia de su horario y sus nombres. Los turnos inactivos no se incluyen en ciclos nuevos.</p>
+            </section>
+
+            <section class="card" aria-labelledby="rotation-panel-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="rotation-panel-title">Asignar rotación mensual</h2>
+                  <p class="card-sub">Elige empleado, mes de vigencia y turno inicial</p>
                 </div>
               </header>
-              <p class="field-hint">Cada turno define su horario, días laborables y horas ordinarias. La rotación asigna un turno inicial y un mes de vigencia; el ciclo avanza cada mes y conserva una copia del horario asignado.</p>
-              <p class="field-hint">Un turno que cruza medianoche se atribuye a la fecha local de inicio de la jornada.</p>
+              <form id="rotation-form" novalidate>
+                <div class="form-grid form-grid-2">
+                  <label class="field" for="rotation-employee">
+                    <span class="field-label">Empleado</span>
+                    <select class="select" id="rotation-employee"></select>
+                  </label>
+                  <label class="field" for="rotation-month">
+                    <span class="field-label">Vigente desde el mes</span>
+                    <input class="input" id="rotation-month" type="month" required>
+                  </label>
+                  <label class="field" for="rotation-start-shift">
+                    <span class="field-label">Turno en ese mes</span>
+                    <select class="select" id="rotation-start-shift"></select>
+                  </label>
+                </div>
+                <p class="field-hint" id="rotation-preview"></p>
+                <p class="form-error" id="rotation-error" role="alert" hidden></p>
+                <div class="panel-form-actions">
+                  <button class="btn btn-primary" id="rotation-save" type="submit">Asignar rotación</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card" aria-labelledby="rotations-panel-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="rotations-panel-title">Rotaciones asignadas</h2>
+                  <p class="card-sub">Consulta y quita las asignaciones existentes</p>
+                </div>
+              </header>
+              <div class="table-wrap" id="rotations-table"></div>
             </section>
           </div>
 
@@ -703,119 +797,6 @@
         <button class="btn btn-primary" id="regularize-save" type="submit">Regularizar registro</button>
       </div>
     </form>
-  </dialog>
-
-  <dialog class="modal" id="workday-dialog" aria-labelledby="workday-dialog-title">
-    <form id="workday-form" novalidate>
-      <div class="modal-head">
-        <h2 id="workday-dialog-title">Configurar jornada</h2>
-        <p>Define horas ordinarias, límites de horas extraordinarias y el horario de referencia.</p>
-      </div>
-      <div class="modal-body">
-        <label class="field" for="workday-scope">
-          <span class="field-label">Ámbito</span>
-          <select class="select" id="workday-scope"></select>
-          <span class="field-hint" id="workday-scope-hint"></span>
-        </label>
-        <div class="form-grid form-grid-2">
-          <label class="field" for="workday-daily-hours">
-            <span class="field-label">Horas ordinarias por día</span>
-            <input class="input" id="workday-daily-hours" type="number" min="0.25" max="24" step="0.25" required>
-          </label>
-          <label class="field" for="workday-weekly-hours">
-            <span class="field-label">Horas ordinarias por semana</span>
-            <input class="input" id="workday-weekly-hours" type="number" min="0.25" max="168" step="0.25" required>
-          </label>
-          <label class="field" for="workday-double-hours">
-            <span class="field-label">Horas extra con pago doble por semana</span>
-            <input class="input" id="workday-double-hours" type="number" min="0" max="168" step="0.25" required>
-          </label>
-          <label class="field" for="workday-warning-hours">
-            <span class="field-label">Aviso de horas extra diarias</span>
-            <input class="input" id="workday-warning-hours" type="number" min="0" max="24" step="0.25" required>
-          </label>
-        </div>
-        <div class="field">
-          <span class="field-label">Días laborables</span>
-          <div class="workday-days">
-            <label class="checkbox-line" for="workday-day-1"><input type="checkbox" id="workday-day-1"><span>Lun</span></label>
-            <label class="checkbox-line" for="workday-day-2"><input type="checkbox" id="workday-day-2"><span>Mar</span></label>
-            <label class="checkbox-line" for="workday-day-3"><input type="checkbox" id="workday-day-3"><span>Mié</span></label>
-            <label class="checkbox-line" for="workday-day-4"><input type="checkbox" id="workday-day-4"><span>Jue</span></label>
-            <label class="checkbox-line" for="workday-day-5"><input type="checkbox" id="workday-day-5"><span>Vie</span></label>
-            <label class="checkbox-line" for="workday-day-6"><input type="checkbox" id="workday-day-6"><span>Sáb</span></label>
-            <label class="checkbox-line" for="workday-day-7"><input type="checkbox" id="workday-day-7"><span>Dom</span></label>
-          </div>
-        </div>
-        <div class="form-grid form-grid-2">
-          <label class="field" for="workday-start">
-            <span class="field-label">Inicio de horario de referencia</span>
-            <input class="input" id="workday-start" type="time" required>
-          </label>
-          <label class="field" for="workday-end">
-            <span class="field-label">Fin de horario de referencia</span>
-            <input class="input" id="workday-end" type="time" required>
-          </label>
-        </div>
-        <p class="field-hint">Los descansos capturados se restan antes de clasificar el tiempo. Las horas extra se muestran como dobles hasta el límite semanal configurado y triples en el exceso; el aviso diario señala posibles excesos. Confirma estos topes con tu asesor laboral antes de usarlos en producción.</p>
-        <div class="modal-inline-actions">
-          <button class="btn btn-sm" id="workday-clear" type="button">Quitar configuración propia</button>
-          <button class="btn btn-sm" id="open-shifts-btn" type="button">Turnos y rotación…</button>
-        </div>
-        <p class="form-error" id="workday-error" role="alert" hidden></p>
-      </div>
-      <div class="modal-foot">
-        <button class="btn" type="button" data-close>Cancelar</button>
-        <button class="btn btn-primary" id="workday-save" type="submit">Guardar jornada</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog class="modal" id="shifts-dialog" aria-labelledby="shifts-dialog-title">
-    <div class="modal-head">
-      <h2 id="shifts-dialog-title">Turnos y rotación mensual</h2>
-      <p>Define los turnos activos y asigna a cada empleado el ciclo mensual que le corresponde.</p>
-    </div>
-    <div class="modal-body">
-      <header class="card-head">
-        <div>
-          <h3 class="subtable-title" id="shifts-list-title">Turnos</h3>
-          <p class="card-sub">El ciclo usa todos los turnos activos en el orden indicado.</p>
-        </div>
-        <button class="btn btn-sm" id="add-shift-btn" type="button">Agregar turno</button>
-      </header>
-      <div class="table-wrap" id="shifts-table"></div>
-      <p class="field-hint">Los cambios al catálogo aplican a rotaciones nuevas; las rotaciones ya asignadas conservan una copia de su horario y sus nombres. Los turnos inactivos no se incluyen en ciclos nuevos.</p>
-
-      <h3 class="subtable-title">Asignar rotación mensual</h3>
-      <form id="rotation-form" novalidate>
-        <div class="form-grid form-grid-2">
-          <label class="field" for="rotation-employee">
-            <span class="field-label">Empleado</span>
-            <select class="select" id="rotation-employee"></select>
-          </label>
-          <label class="field" for="rotation-month">
-            <span class="field-label">Vigente desde el mes</span>
-            <input class="input" id="rotation-month" type="month" required>
-          </label>
-          <label class="field" for="rotation-start-shift">
-            <span class="field-label">Turno en ese mes</span>
-            <select class="select" id="rotation-start-shift"></select>
-          </label>
-        </div>
-        <p class="field-hint" id="rotation-preview"></p>
-        <p class="form-error" id="rotation-error" role="alert" hidden></p>
-        <div class="modal-inline-actions">
-          <button class="btn btn-primary" id="rotation-save" type="submit">Asignar rotación</button>
-        </div>
-      </form>
-
-      <h3 class="subtable-title">Rotaciones asignadas</h3>
-      <div class="table-wrap" id="rotations-table"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn" type="button" data-close>Cerrar</button>
-    </div>
   </dialog>
 
   <dialog class="modal" id="shift-edit-dialog" aria-labelledby="shift-dialog-title">

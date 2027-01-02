@@ -226,7 +226,8 @@
     semana: { title: 'Asistencia', sub: 'Semana del equipo, marcas y reportes' },
     descansos: { title: 'Descansos', sub: 'Comidas, pausas y descansos que se restan del tiempo trabajado' },
     incidencias: { title: 'Incidencias', sub: 'Vacaciones, incapacidades, permisos y justificantes por rango de fechas' },
-    jornada: { title: 'Jornada y turnos', sub: 'Reglas de jornada, catálogo de turnos y rotación mensual' }
+    jornada: { title: 'Jornada', sub: 'Horas ordinarias, extraordinarias, avisos y horario de referencia' },
+    turnos: { title: 'Turnos', sub: 'Catálogo de turnos y rotación mensual por empleado' }
   };
 
   function normalizeAttendanceSection(section) {
@@ -241,7 +242,7 @@
     sub.hidden = !state.attendanceNavOpen;
     toggle.setAttribute('aria-expanded', state.attendanceNavOpen ? 'true' : 'false');
     toggle.classList.toggle('is-active', onAsistencia);
-    document.querySelectorAll('.nav-subitem').forEach(function (button) {
+    document.querySelectorAll('.nav-subitem[data-attendance-section]').forEach(function (button) {
       var active = onAsistencia && button.dataset.attendanceSection === state.attendanceSection;
       button.classList.toggle('is-active', active);
       if (active) button.setAttribute('aria-current', 'page');
@@ -256,14 +257,17 @@
     var isDescansos = section === 'descansos';
     var isIncidencias = section === 'incidencias';
     var isJornada = section === 'jornada';
+    var isTurnos = section === 'turnos';
+    var isSettings = isJornada || isTurnos;
     var meta = ATTENDANCE_SECTIONS[section];
     $('asistencia-title').textContent = meta.title;
     $('asistencia-sub').textContent = meta.sub;
-    $('asistencia-toolbar').hidden = isJornada;
+    $('asistencia-toolbar').hidden = isSettings;
     $('asistencia-stats').hidden = !isSemana;
     $('asistencia-chart').hidden = !isSemana;
-    $('asistencia-records').hidden = isJornada;
+    $('asistencia-records').hidden = isSettings;
     $('asistencia-jornada').hidden = !isJornada;
+    $('asistencia-turnos').hidden = !isTurnos;
     $('records-title').textContent = isDescansos ? 'Descansos' : isIncidencias ? 'Incidencias' : 'Checados';
     $('records-tabs').hidden = !isSemana;
     $('add-punch-btn').hidden = !isSemana;
@@ -271,13 +275,11 @@
     $('add-break-btn').classList.toggle('btn-primary', isDescansos);
     $('add-incident-btn').hidden = !isIncidencias;
     $('add-incident-btn').classList.toggle('btn-primary', isIncidencias);
-    $('workday-btn').hidden = !isJornada;
-    $('page-shifts-btn').hidden = !isJornada;
     $('export-punches').hidden = !isSemana;
     $('export-summary').hidden = !isSemana;
     $('export-breaks').hidden = !isDescansos;
     $('export-incidents').hidden = !isIncidencias;
-    if (!isJornada) {
+    if (!isSettings) {
       renderRecords();
       updateExportLinks();
     }
@@ -291,8 +293,13 @@
     else if (next === 'incidencias') state.tab = 'incidents';
     else if (state.tab !== 'pairs' && state.tab !== 'punches') state.tab = 'pairs';
     state.attendanceNavOpen = true;
-    if (state.view !== 'asistencia') showView('asistencia');
-    else renderAttendanceSection();
+    if (state.view !== 'asistencia') {
+      showView('asistencia');
+    } else {
+      renderAttendanceSection();
+      if (next === 'jornada') loadWorkdayPanel();
+      else if (next === 'turnos') loadShiftsPanel();
+    }
   }
 
   function toggleAttendanceNav() {
@@ -439,6 +446,8 @@
     if (target === 'asistencia') {
       state.attendanceNavOpen = true;
       renderAttendanceSection();
+      if (state.attendanceSection === 'jornada') loadWorkdayPanel();
+      else if (state.attendanceSection === 'turnos') loadShiftsPanel();
     } else {
       state.attendanceNavOpen = false;
       updateAttendanceNav();
@@ -2058,9 +2067,10 @@
     }
   }
 
-  async function openWorkdayDialog() {
+  async function loadWorkdayPanel(preserveScope) {
     if (!state.employeesLoaded) await loadEmployees();
     if (!state.sitesLoaded) await loadSites();
+    var previousScope = preserveScope && $('workday-scope').options.length ? $('workday-scope').value : '';
     try {
       state.workdayConfig = await RC.api.get('/api/admin/workday-policy');
     } catch (error) {
@@ -2078,10 +2088,11 @@
     });
     select.innerHTML = options.join('');
     var filterValue = state.filter !== 'all' ? 'employee:' + state.filter : 'company';
-    select.value = options.some(function (option) { return option.indexOf('value="' + filterValue + '"') >= 0; }) ? filterValue : 'company';
+    var desired = previousScope || filterValue;
+    var hasDesired = Array.prototype.some.call(select.options, function (option) { return option.value === desired; });
+    select.value = hasDesired ? desired : 'company';
     setError('workday-error', '');
     syncWorkdayScope();
-    openDialog('workday-dialog');
   }
 
   function policyFromWorkdayForm() {
@@ -2122,7 +2133,6 @@
       var payload = { scope: parsed.scope, policy: result.policy };
       if (parsed.scope !== 'company') payload.id = parsed.id;
       await RC.api.patch('/api/admin/workday-policy', payload);
-      closeDialog('workday-dialog');
       RC.toast('Jornada actualizada');
       state.workdayConfig = null;
       await Promise.all([
@@ -2130,6 +2140,7 @@
         loadSites(),
         loadWeek(state.weekStart || state.currentWeekStart)
       ]);
+      await loadWorkdayPanel(true);
     } catch (error) {
       if (handleAuth(error)) return;
       setError('workday-error', error.message || 'No se pudo guardar la jornada');
@@ -2153,7 +2164,6 @@
       var payload = { scope: parsed.scope, policy: null };
       if (parsed.scope !== 'company') payload.id = parsed.id;
       await RC.api.patch('/api/admin/workday-policy', payload);
-      closeDialog('workday-dialog');
       RC.toast('Jornada restablecida');
       state.workdayConfig = null;
       await Promise.all([
@@ -2161,6 +2171,7 @@
         loadSites(),
         loadWeek(state.weekStart || state.currentWeekStart)
       ]);
+      await loadWorkdayPanel(true);
     } catch (error) {
       if (handleAuth(error)) return;
       setError('workday-error', error.message || 'No se pudo restablecer la jornada');
@@ -2437,7 +2448,7 @@
     updateRotationStartOptions();
   }
 
-  async function openShiftsDialog() {
+  async function loadShiftsPanel() {
     if (!state.employeesLoaded) await loadEmployees();
     try {
       await loadShiftData();
@@ -2449,7 +2460,6 @@
     fillEmployeePicker('rotation-employee');
     if (!$('rotation-month').value) $('rotation-month').value = todayKey().slice(0, 7);
     setError('rotation-error', '');
-    openDialog('shifts-dialog');
   }
 
   function refreshShiftReport() {
@@ -3229,8 +3239,6 @@
     $('regularize-dialog').addEventListener('close', function () {
       state.regularizePunchId = null;
     });
-    $('workday-btn').addEventListener('click', openWorkdayDialog);
-    $('page-shifts-btn').addEventListener('click', openShiftsDialog);
     $('workday-form').addEventListener('submit', saveWorkday);
     $('workday-scope').addEventListener('change', syncWorkdayScope);
     $('workday-clear').addEventListener('click', clearWorkday);
@@ -3240,7 +3248,6 @@
     $('incident-form').addEventListener('submit', saveIncident);
     $('incident-type').addEventListener('change', toggleIncidentTypeField);
     $('incident-start-date').addEventListener('change', syncIncidentDateRange);
-    $('open-shifts-btn').addEventListener('click', openShiftsDialog);
     $('add-shift-btn').addEventListener('click', function () { openShiftDialog(null); });
     $('shift-form').addEventListener('submit', saveShift);
     $('rotation-form').addEventListener('submit', saveRotation);

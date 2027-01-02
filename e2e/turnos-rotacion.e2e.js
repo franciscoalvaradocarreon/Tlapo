@@ -52,10 +52,9 @@ test('turnos: catálogo de tres turnos y rotación mensual en Mi semana', async 
     await page.locator('#nav-asistencia-toggle').click();
     await expect(page.locator('#nav-asistencia-sub')).toBeVisible();
 
-    await page.locator('[data-attendance-section="jornada"]').click();
-    await expect(page.locator('#page-shifts-btn')).toBeVisible();
-    await page.locator('#page-shifts-btn').click();
-    await expect(page.locator('#shifts-dialog')).toBeVisible();
+    await page.locator('[data-attendance-section="turnos"]').click();
+    await expect(page.locator('#asistencia-turnos')).toBeVisible();
+    await expect(page.locator('#add-shift-btn')).toBeVisible();
 
     for (const shift of [
       ['Turno 1', '06:00', '14:00'],
@@ -80,9 +79,6 @@ test('turnos: catálogo de tres turnos y rotación mensual en Mi semana', async 
     await expect(page.locator('#rotation-preview')).toContainText('Turno 1 → Turno 2 → Turno 3');
     await page.locator('#rotation-save').click();
     await expect(page.locator('#rotations-table')).toContainText('Turno 1 → Turno 2 → Turno 3');
-
-    await page.locator('#shifts-dialog [data-close]').click();
-    await expect(page.locator('#shifts-dialog')).toBeHidden();
 
     await page.locator('[data-attendance-section="semana"]').click();
     await expect(page.locator('#records-table')).toContainText('Turno 3');
