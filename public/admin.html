@@ -106,6 +106,7 @@
           </button>
           <div class="nav-sub" id="nav-compliance-sub" hidden>
             <button class="nav-subitem" type="button" data-compliance-section="lineamientos">Lineamientos</button>
+            <button class="nav-subitem" type="button" data-compliance-section="expedientes">Expedientes</button>
             <a class="nav-subitem" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a>
           </div>
         </div>
@@ -458,13 +459,14 @@
           <header class="page-head">
             <div>
               <h1 id="cumplimiento-title">Lineamientos internos</h1>
-              <p class="page-sub">Versión vigente, aprobación y acuses del personal</p>
+              <p class="page-sub" id="cumplimiento-sub">Versión vigente, aprobación y acuses del personal</p>
             </div>
             <div class="page-actions">
               <button class="btn btn-primary" id="add-guideline-btn" type="button">Nuevo borrador</button>
             </div>
           </header>
 
+          <div id="compliance-lineamientos-panel">
           <section class="card" aria-labelledby="guideline-current-title">
             <header class="card-head">
               <div>
@@ -498,6 +500,42 @@
             </header>
             <div class="table-wrap" id="guideline-acceptances-table"></div>
           </section>
+          </div>
+
+          <div id="compliance-expedientes-panel" hidden>
+            <section class="card" aria-labelledby="formal-export-title">
+              <header class="card-head">
+                <div>
+                  <h2 id="formal-export-title">Expediente formal de jornada</h2>
+                  <p class="card-sub">Descarga por empleado y periodo en PDF, JSON o CSV con hash de integridad</p>
+                </div>
+              </header>
+              <div class="formal-export-controls">
+                <label class="field" for="formal-export-employee">
+                  <span class="field-label">Empleado</span>
+                  <select class="select" id="formal-export-employee"></select>
+                </label>
+                <label class="field" for="formal-export-period">
+                  <span class="field-label">Periodo</span>
+                  <select class="select" id="formal-export-period">
+                    <option value="week">Semana</option>
+                    <option value="fortnight">Quincena</option>
+                    <option value="month">Mes</option>
+                  </select>
+                </label>
+                <label class="field" for="formal-export-date">
+                  <span class="field-label">Fecha de referencia</span>
+                  <input class="input" id="formal-export-date" type="date">
+                </label>
+              </div>
+              <p class="field-hint">Se exporta la semana, quincena o mes que contiene la fecha de referencia. El expediente incluye identificación de empresa y trabajador, jornadas, tiempos ordinarios y extraordinarios, descansos, incidencias, correcciones, anulaciones y aceptaciones. Solo se incluyen empleados activos cuando no eliges uno en particular. Cada descarga queda en la bitácora.</p>
+              <div class="formal-export-actions">
+                <a class="btn btn-primary" id="formal-export-pdf" href="#">Expediente PDF</a>
+                <a class="btn" id="formal-export-json" href="#">Expediente JSON</a>
+                <a class="btn" id="formal-export-csv" href="#">Expediente CSV</a>
+              </div>
+            </section>
+          </div>
         </section>
 
         <!-- Bitácora -->

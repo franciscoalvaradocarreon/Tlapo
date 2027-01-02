@@ -13,6 +13,7 @@ const validators = require('./validators');
 const domain = require('./domain');
 const workday = require('./workday');
 const shiftModel = require('./shifts');
+const formalExport = require('./formal_export');
 const integrity = require('./integrity');
 const geo = require('./geo');
 const whatsapp = require('./whatsapp');
@@ -1660,6 +1661,381 @@ async function createApplication(options = {}) {
       res.setHeader('Cache-Control', 'no-store');
       res.end(csv);
       return null;
+    }
+
+    /* ---------- formal journey exports ---------- */
+
+    function formalJourneyView(pair, tz) {
+      return {
+        dateKey: pair.dateKey,
+        inAt: pair.inAt,
+        outAt: pair.outAt,
+        inLocal: time.isoLocal(pair.inAt, tz),
+        outLocal: pair.outAt ? time.isoLocal(pair.outAt, tz) : null,
+        inTime: pair.inTime,
+        outTime: pair.outTime,
+        outDateKey: pair.outAt ? time.dateKey(pair.outAt, tz) : null,
+        open: !!pair.open,
+        scheduledDay: !!pair.scheduledDay,
+        grossMs: pair.grossMs,
+        breakMs: pair.breakMs,
+        workedMs: pair.workedMs,
+        ordinaryMs: pair.ordinaryMs,
+        overtimeMs: pair.overtimeMs,
+        overtimeDoubleMs: pair.overtimeDoubleMs,
+        overtimeTripleMs: pair.overtimeTripleMs,
+        inPunchId: pair.inId,
+        outPunchId: pair.outId,
+        inSource: pair.sourceIn,
+        outSource: pair.sourceOut,
+        inAlternative: !!pair.inAlternative,
+        inAlternativeRegularized: !!pair.inAlternativeRegularized,
+        outAlternative: !!pair.outAlternative,
+        outAlternativeRegularized: !!pair.outAlternativeRegularized,
+        shift: pair.shiftId ? {
+          id: pair.shiftId,
+          name: pair.shiftName,
+          startTime: pair.shiftStartTime,
+          endTime: pair.shiftEndTime,
+          workdays: pair.shiftWorkdays,
+          dailyOrdinaryMinutes: pair.shiftDailyOrdinaryMinutes,
+          effectiveFromMonth: pair.shiftEffectiveFromMonth
+        } : null
+      };
+    }
+
+    function formalPunchView(punch) {
+      return {
+        id: punch.id,
+        kind: punch.kind,
+        at: punch.at,
+        dateKey: punch.dateKey,
+        time: punch.time,
+        source: punch.source,
+        status: punch.status,
+        note: punch.note || null,
+        alternative: !!punch.alternative,
+        alternativeEvidence: punch.alternativeEvidence || null,
+        alternativeResponsible: punch.alternativeResponsible || null,
+        regularized: !!punch.regularized,
+        regularizedAt: punch.regularizedAt || null,
+        regularizedBy: punch.regularizedBy || null,
+        regularizationNote: punch.regularizationNote || null,
+        voidReason: punch.voidReason || null,
+        voidedAt: punch.voidedAt || null,
+        createdAt: punch.createdAt || null,
+        device: punch.device || null,
+        locationKind: punch.locationKind || 'unknown',
+        locationLabel: punch.locationLabel || null,
+        siteName: punch.siteName || null
+      };
+    }
+
+    function formalSummaryFromJourneys(journeys) {
+      const summary = {
+        journeyCount: journeys.length,
+        openCount: 0,
+        daysWorked: 0,
+        grossMs: 0,
+        breakMs: 0,
+        workedMs: 0,
+        ordinaryMs: 0,
+        overtimeMs: 0,
+        overtimeDoubleMs: 0,
+        overtimeTripleMs: 0
+      };
+      const days = new Set();
+      for (const journey of journeys) {
+        if (journey.open) summary.openCount += 1;
+        summary.grossMs += journey.grossMs;
+        summary.breakMs += journey.breakMs;
+        summary.workedMs += journey.workedMs;
+        summary.ordinaryMs += journey.ordinaryMs;
+        summary.overtimeMs += journey.overtimeMs;
+        summary.overtimeDoubleMs += journey.overtimeDoubleMs;
+        summary.overtimeTripleMs += journey.overtimeTripleMs;
+        if (journey.workedMs > 0) days.add(journey.dateKey);
+      }
+      summary.daysWorked = days.size;
+      return summary;
+    }
+
+    function formalAggregateSummary(employees) {
+      const summary = {
+        employeeCount: employees.length,
+        journeyCount: 0,
+        openCount: 0,
+        grossMs: 0,
+        breakMs: 0,
+        workedMs: 0,
+        ordinaryMs: 0,
+        overtimeMs: 0,
+        overtimeDoubleMs: 0,
+        overtimeTripleMs: 0
+      };
+      for (const employee of employees) {
+        const s = employee.summary;
+        summary.journeyCount += s.journeyCount;
+        summary.openCount += s.openCount;
+        summary.grossMs += s.grossMs;
+        summary.breakMs += s.breakMs;
+        summary.workedMs += s.workedMs;
+        summary.ordinaryMs += s.ordinaryMs;
+        summary.overtimeMs += s.overtimeMs;
+        summary.overtimeDoubleMs += s.overtimeDoubleMs;
+        summary.overtimeTripleMs += s.overtimeTripleMs;
+      }
+      return summary;
+    }
+
+    async function buildFormalExportDocument(options) {
+      const { company, employees, period, nowMs, generatedBy } = options;
+      const tz = company.timezone;
+      const startDate = period.startDate;
+      const endDate = period.endDate;
+      const periodStartMs = time.dateKeyToUtcMs(startDate, tz);
+      const periodEndExclusiveMs = time.dateKeyToUtcMs(time.addDateKey(endDate, 1), tz);
+      const weekStarts = [];
+      let cursor = time.normalizeWeekStart(startDate);
+      while (cursor <= endDate) {
+        weekStarts.push(cursor);
+        cursor = time.addDateKey(cursor, 7);
+      }
+      const weeklyData = [];
+      for (const weekStart of weekStarts) {
+        weeklyData.push({
+          weekStart,
+          data: await domain.buildAdminWeek(db, {
+            companyId: company.id,
+            weekStart,
+            tz,
+            now: nowMs
+          })
+        });
+      }
+      const sortedEmployees = employees.slice().sort(function (a, b) {
+        return String(a.code).localeCompare(String(b.code), 'es', { numeric: true }) || (a.id - b.id);
+      });
+      const employeeDocuments = [];
+      for (const employee of sortedEmployees) {
+        const journeys = [];
+        const breaksById = new Map();
+        const incidentsById = new Map();
+        const punchesById = new Map();
+        const weeklyReports = [];
+        const warnings = [];
+        let workdayPolicy = null;
+        let workdayPolicySource = null;
+        for (const week of weeklyData) {
+          const report = (week.data.employees || []).find(function (item) {
+            return Number(item.employee.id) === Number(employee.id);
+          });
+          if (!report) continue;
+          if (!workdayPolicy) {
+            workdayPolicy = report.workdayPolicy;
+            workdayPolicySource = report.workdayPolicySource;
+          }
+          for (const pair of report.pairs || []) {
+            if (pair.dateKey >= startDate && pair.dateKey <= endDate) {
+              journeys.push(formalJourneyView(pair, tz));
+            }
+          }
+          for (const item of report.breaks || []) {
+            if (item.endAt > periodStartMs && item.startAt < periodEndExclusiveMs) {
+              breaksById.set(item.id, item);
+            }
+          }
+          for (const item of report.incidents || []) {
+            if (item.dateKey <= endDate && (item.endDateKey || item.dateKey) >= startDate) {
+              incidentsById.set(item.id, item);
+            }
+          }
+          for (const item of week.data.punches || []) {
+            if (Number(item.employeeId) === Number(employee.id) && item.dateKey >= startDate && item.dateKey <= endDate) {
+              punchesById.set(item.id, formalPunchView(item));
+            }
+          }
+          weeklyReports.push({
+            weekStart: report.weekStart,
+            weekEnd: report.weekEnd,
+            reportHash: report.hash,
+            totalMs: report.totalMs,
+            acceptance: report.acceptance ? {
+              acceptedAt: report.acceptance.acceptedAt,
+              hash: report.acceptance.hash,
+              matches: report.acceptance.matches,
+              method: report.acceptance.method
+            } : null
+          });
+          for (const warning of report.warnings || []) {
+            warnings.push(Object.assign({ weekStart: week.weekStart }, warning));
+          }
+        }
+        journeys.sort(function (a, b) { return (a.inAt - b.inAt) || String(a.inPunchId).localeCompare(String(b.inPunchId)); });
+        const breaks = Array.from(breaksById.values()).sort(function (a, b) { return (a.startAt - b.startAt) || (a.id - b.id); });
+        const incidents = Array.from(incidentsById.values()).sort(function (a, b) {
+          return String(a.dateKey).localeCompare(String(b.dateKey)) || (a.id - b.id);
+        });
+        const punches = Array.from(punchesById.values()).sort(function (a, b) { return (a.at - b.at) || (a.id - b.id); });
+        const corrections = punches.filter(function (item) {
+          return item.source === 'admin' || item.alternative || item.regularized;
+        });
+        const voidedPunches = punches.filter(function (item) { return item.status !== 'active'; });
+        const acceptances = weeklyReports.filter(function (item) { return !!item.acceptance; }).map(function (item) {
+          return Object.assign({
+            weekStart: item.weekStart,
+            weekEnd: item.weekEnd
+          }, item.acceptance);
+        });
+        employeeDocuments.push({
+          id: employee.id,
+          code: employee.code,
+          name: employee.name,
+          role: employee.role || '',
+          active: !!employee.active,
+          workdayPolicy: workdayPolicy,
+          workdayPolicySource: workdayPolicySource,
+          summary: formalSummaryFromJourneys(journeys),
+          journeys: journeys,
+          breaks: breaks,
+          incidents: incidents,
+          punches: punches,
+          corrections: corrections,
+          voidedPunches: voidedPunches,
+          acceptances: acceptances,
+          weeklyReports: weeklyReports,
+          warnings: warnings
+        });
+      }
+      const document = {
+        format: formalExport.FORMAT_ID,
+        formatVersion: formalExport.FORMAT_VERSION,
+        generatedAt: nowMs,
+        generatedAtLocal: time.isoLocal(nowMs, tz),
+        timezone: tz,
+        generatedBy: generatedBy,
+        period: period,
+        company: legalCompanyView(company),
+        summary: formalAggregateSummary(employeeDocuments),
+        employees: employeeDocuments
+      };
+      return formalExport.withIntegrity(document);
+    }
+
+    async function sendFormalExport(req, res, url, actor) {
+      const company = req.company;
+      const nowMs = currentMs();
+      const tz = company.timezone;
+      const formatParam = String(url.searchParams.get('format') || 'json').toLowerCase();
+      if (['pdf', 'json', 'csv'].indexOf(formatParam) < 0) {
+        throw new HttpError(400, 'invalid', 'El formato debe ser pdf, json o csv');
+      }
+      const periodParam = String(url.searchParams.get('period') || 'week').toLowerCase();
+      if (['week', 'fortnight', 'month'].indexOf(periodParam) < 0) {
+        throw new HttpError(400, 'invalid', 'El periodo debe ser week, fortnight o month');
+      }
+      const referenceDate = url.searchParams.get('date') || time.dateKey(nowMs, tz);
+      if (!time.isValidDateKey(referenceDate)) throw new HttpError(400, 'invalid', 'La fecha de referencia no es válida');
+      const period = formalExport.resolvePeriod(periodParam, referenceDate);
+      if (!period) throw new HttpError(400, 'invalid', 'No se pudo resolver el periodo');
+      let employees;
+      if (actor.employee) {
+        const requested = url.searchParams.get('employeeId');
+        if (requested && Number(requested) !== Number(actor.employee.id)) {
+          throw new HttpError(403, 'forbidden', 'No puedes exportar registros de otra persona');
+        }
+        employees = [actor.employee];
+      } else {
+        const employeeParam = url.searchParams.get('employeeId');
+        if (employeeParam) {
+          const employeeId = parseId(employeeParam);
+          if (!employeeId) throw new HttpError(400, 'invalid', 'Id de empleado inválido');
+          const employee = await db.prepare('SELECT * FROM employees WHERE company_id = ? AND id = ?').get(company.id, employeeId);
+          if (!employee) throw new HttpError(404, 'not_found', 'Empleado no encontrado');
+          employees = [employee];
+        } else {
+          employees = await db.prepare(
+            'SELECT * FROM employees WHERE company_id = ? AND active = 1 ORDER BY LOWER(name) ASC, id ASC'
+          ).all(company.id);
+          if (!employees.length) throw new HttpError(400, 'no_employees', 'No hay empleados activos para exportar');
+        }
+      }
+      const document = await buildFormalExportDocument({
+        company,
+        employees,
+        period,
+        nowMs,
+        generatedBy: { role: actor.role, id: actor.id, label: actor.label }
+      });
+      const singleCode = employees.length === 1 ? String(employees[0].code || 'empleado').replace(/[^A-Za-z0-9_-]/g, '') : 'todos';
+      const filename = 'tlapo_expediente_' + period.type + '_' + period.startDate + '_' + period.endDate + '_' +
+        (singleCode || 'empleado') + '.' + formatParam;
+      await domain.writeAudit(db, {
+        companyId: company.id,
+        actorType: actor.role,
+        actorId: actor.id,
+        actorLabel: actor.label,
+        action: 'export.formal',
+        entity: 'export',
+        entityId: 'formal:' + period.type + ':' + period.startDate + ':' + period.endDate,
+        details: {
+          format: formatParam,
+          period: period.type,
+          startDate: period.startDate,
+          endDate: period.endDate,
+          referenceDate: referenceDate,
+          employeeId: employees.length === 1 ? employees[0].id : null,
+          employeeCode: employees.length === 1 ? employees[0].code : null,
+          employeeCount: employees.length,
+          employeeIds: employees.map(function (employee) { return employee.id; }),
+          hash: document.integrity.hash,
+          formatVersion: document.formatVersion
+        },
+        ip: clientIp(req),
+        at: nowMs
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Tlapo-Expediente-Hash', document.integrity.hash);
+      res.setHeader('X-Tlapo-Expediente-Version', document.formatVersion);
+      if (formatParam === 'json') {
+        const body = JSON.stringify(document, null, 2) + '\n';
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Length', String(Buffer.byteLength(body, 'utf8')));
+        res.end(body);
+      } else if (formatParam === 'pdf') {
+        const buffer = formalExport.renderPdf(document);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Length', String(buffer.length));
+        res.end(buffer);
+      } else {
+        const csv = formalExport.renderCsv(document);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Length', String(Buffer.byteLength(csv, 'utf8')));
+        res.end(csv);
+      }
+      return null;
+    }
+
+    async function adminFormalExport(req, res, url) {
+      const adminCtx = await requireAdmin(req);
+      return sendFormalExport(req, res, url, {
+        role: 'admin',
+        id: adminCtx.admin.id,
+        label: adminCtx.admin.username,
+        employee: null
+      });
+    }
+
+    async function employeeFormalExport(req, res, url) {
+      const { employee } = await requireEmployee(req);
+      return sendFormalExport(req, res, url, {
+        role: 'employee',
+        id: employee.id,
+        label: employee.name,
+        employee
+      });
     }
 
     async function employeeChangePin(req, body) {
@@ -5040,6 +5416,7 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/me/report/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptReport(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/me/guidelines'), scope: 'tenant', handler: async (ctx) => employeeGuidelines(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/me/guidelines/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptGuideline(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/me/export/formal'), scope: 'tenant', handler: async (ctx) => employeeFormalExport(ctx.req, ctx.res, ctx.url) },
       { method: 'POST', pattern: compilePattern('/api/me/pin'), scope: 'tenant', handler: async (ctx) => employeeChangePin(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/kiosk/branding'), scope: 'tenant', handler: async (ctx) => kioskBranding(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/kiosk/punch'), scope: 'tenant', handler: async (ctx) => kioskPunch(ctx.req, await readJson(ctx.req)) },
@@ -5087,6 +5464,7 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/admin/telegram/broadcast'), scope: 'tenant', handler: async (ctx) => adminSendTelegramBroadcast(ctx.req, await readJson(ctx.req, TELEGRAM_BROADCAST_BODY_LIMIT)) },
       { method: 'POST', pattern: compilePattern('/api/admin/password'), scope: 'tenant', handler: async (ctx) => adminChangePassword(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/export'), scope: 'tenant', handler: async (ctx) => adminExport(ctx.req, ctx.res, ctx.url) },
+      { method: 'GET', pattern: compilePattern('/api/admin/export/formal'), scope: 'tenant', handler: async (ctx) => adminFormalExport(ctx.req, ctx.res, ctx.url) },
       { method: 'GET', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappVerify(ctx.req, ctx.res, ctx.url) },
       { method: 'POST', pattern: compilePattern('/webhooks/whatsapp'), scope: 'tenant', handler: async (ctx) => whatsappWebhook(ctx.req, ctx.res) },
       { method: 'POST', pattern: compilePattern('/webhooks/telegram'), scope: 'tenant', handler: async (ctx) => telegramWebhook(ctx.req, ctx.res) },

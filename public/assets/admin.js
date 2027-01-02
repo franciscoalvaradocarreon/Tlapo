@@ -15,6 +15,8 @@
     communicationsSection: 'enviar',
     communicationsNavOpen: false,
     complianceNavOpen: false,
+    complianceSection: 'lineamientos',
+    formalExportEmployee: '',
     guidelinesData: null,
     tab: 'pairs',
     employees: [],
@@ -62,6 +64,7 @@
     'punch.voided': 'Marca anulada',
     'report.accepted': 'Reporte semanal aceptado',
     'export.csv': 'Exportación CSV',
+    'export.formal': 'Expediente formal exportado',
     'admin.password_changed': 'Contraseña actualizada',
     'admin.password_reset_requested': 'Enlace de recuperación solicitado',
     'admin.password_reset': 'Contraseña restablecida por correo',
@@ -362,6 +365,15 @@
     updateCommunicationsNav();
   }
 
+  var COMPLIANCE_SECTIONS = {
+    lineamientos: { title: 'Lineamientos internos', sub: 'Versión vigente, aprobación y acuses del personal' },
+    expedientes: { title: 'Expedientes formales', sub: 'Descarga por empleado y periodo en PDF, JSON o CSV' }
+  };
+
+  function normalizeComplianceSection(section) {
+    return Object.prototype.hasOwnProperty.call(COMPLIANCE_SECTIONS, section) ? section : 'lineamientos';
+  }
+
   function updateComplianceNav() {
     var onCompliance = state.view === 'cumplimiento';
     var toggle = $('nav-compliance-toggle');
@@ -370,12 +382,35 @@
     sub.hidden = !state.complianceNavOpen;
     toggle.setAttribute('aria-expanded', state.complianceNavOpen ? 'true' : 'false');
     toggle.classList.toggle('is-active', onCompliance);
-    var item = document.querySelector('[data-compliance-section="lineamientos"]');
-    if (item) {
-      item.classList.toggle('is-active', onCompliance);
-      if (onCompliance) item.setAttribute('aria-current', 'page');
+    document.querySelectorAll('[data-compliance-section]').forEach(function (item) {
+      var active = onCompliance && item.dataset.complianceSection === state.complianceSection;
+      item.classList.toggle('is-active', active);
+      if (active) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
+    });
+  }
+
+  function renderComplianceSection() {
+    var section = normalizeComplianceSection(state.complianceSection);
+    state.complianceSection = section;
+    $('cumplimiento-title').textContent = COMPLIANCE_SECTIONS[section].title;
+    $('cumplimiento-sub').textContent = COMPLIANCE_SECTIONS[section].sub;
+    $('compliance-lineamientos-panel').hidden = section !== 'lineamientos';
+    $('compliance-expedientes-panel').hidden = section !== 'expedientes';
+    $('add-guideline-btn').hidden = section !== 'lineamientos';
+    updateComplianceNav();
+  }
+
+  function showComplianceSection(section) {
+    state.complianceSection = normalizeComplianceSection(section);
+    state.complianceNavOpen = true;
+    if (state.view !== 'cumplimiento') {
+      showView('cumplimiento');
+      return;
     }
+    renderComplianceSection();
+    if (state.complianceSection === 'expedientes') prepareFormalExportControls();
+    else loadGuidelinesAdmin();
   }
 
   function toggleComplianceNav() {
@@ -415,9 +450,13 @@
       state.communicationsNavOpen = false;
       updateCommunicationsNav();
     }
-    if (target === 'cumplimiento') state.complianceNavOpen = true;
-    else state.complianceNavOpen = false;
-    updateComplianceNav();
+    if (target === 'cumplimiento') {
+      state.complianceNavOpen = true;
+      renderComplianceSection();
+    } else {
+      state.complianceNavOpen = false;
+      updateComplianceNav();
+    }
     if (target === 'empleados') {
       loadEmployees();
       if (!state.sitesLoaded) loadSites();
@@ -425,7 +464,10 @@
     else if (target === 'ubicaciones') loadSites();
     else if (target === 'canales') loadChannels();
     else if (target === 'comunicados') loadCommunicationsData();
-    else if (target === 'cumplimiento') loadGuidelinesAdmin();
+    else if (target === 'cumplimiento') {
+      if (state.complianceSection === 'expedientes') prepareFormalExportControls();
+      else loadGuidelinesAdmin();
+    }
     else if (target === 'bitacora') {
       loadAudit();
       prepareIntegrityForm();
@@ -2634,6 +2676,36 @@
     }
   }
 
+  async function prepareFormalExportControls() {
+    if (!state.employeesLoaded) await loadEmployees();
+    var select = $('formal-export-employee');
+    var previous = state.formalExportEmployee || select.value || '';
+    var options = ['<option value="">Todos los empleados activos</option>'];
+    (state.employees || []).forEach(function (employee) {
+      options.push('<option value="' + employee.id + '">' + escapeHtml(employee.name) + ' (' +
+        escapeHtml(employee.code) + ')' + (employee.active ? '' : ' · inactivo') + '</option>');
+    });
+    select.innerHTML = options.join('');
+    var exists = previous && (state.employees || []).some(function (employee) {
+      return String(employee.id) === String(previous);
+    });
+    state.formalExportEmployee = exists ? previous : '';
+    select.value = state.formalExportEmployee;
+    if (!$('formal-export-date').value) $('formal-export-date').value = todayKey();
+    updateFormalExportLinks();
+  }
+
+  function updateFormalExportLinks() {
+    var employeeId = $('formal-export-employee').value;
+    var period = $('formal-export-period').value;
+    var date = $('formal-export-date').value;
+    ['pdf', 'json', 'csv'].forEach(function (format) {
+      $('formal-export-' + format).href = '/api/admin/export/formal?format=' + format +
+        '&period=' + encodeURIComponent(period) + '&date=' + encodeURIComponent(date) +
+        (employeeId ? '&employeeId=' + encodeURIComponent(employeeId) : '');
+    });
+  }
+
   function openGuidelineDialog(version) {
     var editing = !!version;
     $('guideline-dialog-title').textContent = editing ? 'Editar borrador' : 'Nuevo borrador';
@@ -2892,6 +2964,12 @@
           d.type === 'summary' ? 'Resumen' : d.type === 'breaks' ? 'Descansos' : d.type === 'incidents' ? 'Incidencias' : 'Detalle',
           d.weekStart ? 'Semana del ' + RC.time.keyDateLabel(d.weekStart) : ''
         ].filter(Boolean).join(' · ');
+      case 'export.formal':
+        return [
+          (d.format || '').toUpperCase(),
+          d.startDate && d.endDate ? d.startDate + ' a ' + d.endDate : '',
+          d.employeeCode ? 'Empleado ' + d.employeeCode : (d.employeeCount ? d.employeeCount + ' empleados' : '')
+        ].filter(Boolean).join(' · ');
       case 'admin.password_changed':
         return 'Contraseña actualizada';
       case 'admin.password_reset_requested':
@@ -3089,9 +3167,16 @@
       });
     });
     $('nav-compliance-toggle').addEventListener('click', toggleComplianceNav);
-    document.querySelectorAll('[data-compliance-section="lineamientos"]').forEach(function (button) {
-      button.addEventListener('click', function () { showView('cumplimiento'); });
+    document.querySelectorAll('[data-compliance-section]').forEach(function (button) {
+      button.addEventListener('click', function () { showComplianceSection(button.dataset.complianceSection); });
     });
+    $('formal-export-employee').addEventListener('change', function () {
+      state.formalExportEmployee = $('formal-export-employee').value;
+      updateFormalExportLinks();
+    });
+    $('formal-export-period').addEventListener('change', updateFormalExportLinks);
+    $('formal-export-date').addEventListener('input', updateFormalExportLinks);
+    $('formal-export-date').addEventListener('change', updateFormalExportLinks);
 
     $('prev-week').addEventListener('click', function () {
       loadWeek(RC.time.addDaysKey(state.weekStart || state.currentWeekStart, -7));

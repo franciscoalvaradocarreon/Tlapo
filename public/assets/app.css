@@ -608,6 +608,9 @@ html[data-theme="dark"] .theme-icon--moon { display: none; }
 .guideline-scroll { max-height: 280px; overflow-y: auto; padding-right: 8px; }
 .guideline-view-body { max-height: 60vh; overflow-y: auto; }
 .guideline-ack { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 20px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.formal-export-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.formal-export-controls .field { flex: 1 1 190px; min-width: 0; }
+.formal-export-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .channel-link-box { margin-bottom: 16px; }
 .channel-link-box p { margin: 8px 0 0; color: var(--ink-2); line-height: 1.55; }
 .channel-link-box .mono { color: var(--ink); word-break: break-all; }

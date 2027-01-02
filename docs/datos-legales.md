@@ -51,7 +51,7 @@ No se agregan CURP, RFC personal ni NSS de los trabajadores. La disposición pid
 
 - Las exportaciones CSV de resumen y de marcas incluyen al final las columnas de identidad de la empresa (`Razón social`, `RFC`, `Domicilio de la empresa`, `Representante legal`), del trabajador (`Puesto o área`) y del centro cuando aplica (`Centro de trabajo`, `Domicilio del centro`, y `Centros de trabajo` en el resumen).
 - Las respuestas JSON de `/api/admin/week` y `/api/me/report` incluyen el objeto `company` con `legalName`, `rfc`, `legalAddress`, `legalRepresentative` y `name`. El empleado ve los datos de la empresa de su propia sesión.
-- La exportación formal en PDF y JSON está planeada en **TLAPO-50**; debe incluir los mismos campos legales y conservar los hashes de integridad. Tlapo aún no genera PDF.
+- La exportación formal en PDF, JSON y CSV está en **TLAPO-50** (implementada en v0.1.32): incluye los mismos campos legales, la identificación del trabajador disponible, la zona horaria de la empresa y el hash de integridad del expediente. Ver `docs/expedientes.md`. Tlapo todavía no captura la CURP del trabajador.
 
 ## Migración y registros anteriores
 

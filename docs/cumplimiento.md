@@ -127,7 +127,7 @@ Este documento resume requisitos; la empresa debe revisar con su asesor la aplic
 
 - **Registro mínimo:** cubierto con marcas electrónicas, hora del servidor, inicio y finalización, correcciones con motivo, bitácora y exportación CSV.
 - **Horas extra y jornada gradual:** existen desglose, descansos y advertencias configurables. Siguen pendientes de validación legal los topes y la gradualidad por año, la distinción del tipo de jornada y edad, y el registro de autorización de horas extraordinarias.
-- **Exportación formal:** Tlapo exporta CSV de resumen, detalle y acuses. La exportación formal en **JSON y PDF** está pendiente en TLAPO-50.
+- **Exportación formal:** implementada en la v0.1.32. Administración puede descargar por empleado o para todos los empleados activos, en periodos de semana, quincena o mes, el mismo expediente en **PDF, JSON y CSV**, con metadatos de generación, zona horaria, hash SHA-256 y registro en la bitácora. El empleado puede descargar su propio expediente desde **Mi semana**. Ver `docs/expedientes.md`.
 - **Consulta y aclaración:** el empleado puede consultar sus registros, pero el flujo formal de solicitud, respuesta y plazo de 15 días está pendiente en TLAPO-52.
 - **Acuerdo y lineamientos:** la aceptación semanal con hash y el acuse versionado de lineamientos ya existen. El valor probatorio debe definirse con el área legal de la empresa.
 - **Descansos y comidas:** administración registra pausas, comidas y descansos que se restan del tiempo trabajado sin alterar las marcas; no son marcas en tiempo real.

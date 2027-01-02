@@ -162,6 +162,15 @@
     }
   }
 
+  function updateEmployeeExportLinks() {
+    var period = $('employee-export-period').value;
+    var date = $('employee-export-date').value;
+    ['pdf', 'json', 'csv'].forEach(function (format) {
+      $('employee-export-' + format).href = '/api/me/export/formal?format=' + format +
+        '&period=' + encodeURIComponent(period) + '&date=' + encodeURIComponent(date);
+    });
+  }
+
   function showView(view) {
     var target = view === 'semana' ? 'semana' : view === 'canales' ? 'canales' : view === 'lineamientos' ? 'lineamientos' : 'checar';
     state.view = target;
@@ -864,6 +873,11 @@
     $('punch-btn').addEventListener('click', punch);
     $('accept-btn').addEventListener('click', acceptReport);
     $('print-btn').addEventListener('click', function () { window.print(); });
+    $('employee-export-date').value = RC.time.dateKeyOf(nowMs(), state.tz);
+    $('employee-export-period').addEventListener('change', updateEmployeeExportLinks);
+    $('employee-export-date').addEventListener('input', updateEmployeeExportLinks);
+    $('employee-export-date').addEventListener('change', updateEmployeeExportLinks);
+    updateEmployeeExportLinks();
     $('prev-week').addEventListener('click', function () {
       loadWeek(RC.time.addDaysKey(state.weekStart || currentWeekStart(), -7));
     });

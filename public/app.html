@@ -239,6 +239,35 @@
             </header>
             <div class="table-wrap compact" id="week-table"></div>
           </section>
+
+          <section class="card" aria-labelledby="employee-export-title">
+            <header class="card-head">
+              <div>
+                <h2 id="employee-export-title">Expediente formal</h2>
+                <p class="card-sub">Descarga tu registro de jornada en PDF, JSON o CSV</p>
+              </div>
+            </header>
+            <div class="formal-export-controls">
+              <label class="field" for="employee-export-period">
+                <span class="field-label">Periodo</span>
+                <select class="select" id="employee-export-period">
+                  <option value="week">Semana</option>
+                  <option value="fortnight">Quincena</option>
+                  <option value="month">Mes</option>
+                </select>
+              </label>
+              <label class="field" for="employee-export-date">
+                <span class="field-label">Fecha de referencia</span>
+                <input class="input" id="employee-export-date" type="date">
+              </label>
+            </div>
+            <p class="field-hint">Se descarga la semana, quincena o mes que contiene la fecha de referencia. El expediente incluye tu identificación, jornadas, tiempos, descansos, incidencias y aceptaciones. Cada descarga queda en la bitácora.</p>
+            <div class="formal-export-actions">
+              <a class="btn btn-primary" id="employee-export-pdf" href="#">PDF</a>
+              <a class="btn" id="employee-export-json" href="#">JSON</a>
+              <a class="btn" id="employee-export-csv" href="#">CSV</a>
+            </div>
+          </section>
         </section>
 
         <section class="view" id="view-canales" data-view="canales" aria-labelledby="canales-title" hidden>
