@@ -1398,6 +1398,18 @@ async function createApplication(options = {}) {
       return { status: 200, body: { ok: true, already: false, acceptance: guidelineAcceptanceView(inserted) } };
     }
 
+    async function adminManual(req) {
+      await requireAdmin(req);
+      const source = await fsp.readFile(path.join(publicDir, 'assets', 'admin-manual.md'), 'utf8');
+      return { status: 200, body: { html: markdown.renderMarkdown(source) } };
+    }
+
+    async function employeeManual(req) {
+      await requireEmployee(req);
+      const source = await fsp.readFile(path.join(publicDir, 'assets', 'employee-manual.md'), 'utf8');
+      return { status: 200, body: { html: markdown.renderMarkdown(source) } };
+    }
+
     async function adminGuidelines(req) {
       const company = req.company;
       await requireAdmin(req);
@@ -5416,6 +5428,7 @@ async function createApplication(options = {}) {
       { method: 'POST', pattern: compilePattern('/api/me/report/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptReport(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/me/guidelines'), scope: 'tenant', handler: async (ctx) => employeeGuidelines(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/me/guidelines/accept'), scope: 'tenant', handler: async (ctx) => employeeAcceptGuideline(ctx.req, await readJson(ctx.req)) },
+      { method: 'GET', pattern: compilePattern('/api/me/manual'), scope: 'tenant', handler: async (ctx) => employeeManual(ctx.req) },
       { method: 'GET', pattern: compilePattern('/api/me/export/formal'), scope: 'tenant', handler: async (ctx) => employeeFormalExport(ctx.req, ctx.res, ctx.url) },
       { method: 'POST', pattern: compilePattern('/api/me/pin'), scope: 'tenant', handler: async (ctx) => employeeChangePin(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/kiosk/branding'), scope: 'tenant', handler: async (ctx) => kioskBranding(ctx.req) },
@@ -5426,6 +5439,7 @@ async function createApplication(options = {}) {
       { method: 'PATCH', pattern: compilePattern('/api/admin/employees/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateEmployee(ctx.req, ctx.params, await readJson(ctx.req)) },
       { method: 'POST', pattern: compilePattern('/api/admin/employees/:id/revoke-links'), scope: 'tenant', handler: async (ctx) => adminRevokeEmployeeLinks(ctx.req, ctx.params) },
       { method: 'GET', pattern: compilePattern('/api/admin/guidelines'), scope: 'tenant', handler: async (ctx) => adminGuidelines(ctx.req) },
+      { method: 'GET', pattern: compilePattern('/api/admin/manual'), scope: 'tenant', handler: async (ctx) => adminManual(ctx.req) },
       { method: 'POST', pattern: compilePattern('/api/admin/guidelines'), scope: 'tenant', handler: async (ctx) => adminCreateGuideline(ctx.req, await readJson(ctx.req)) },
       { method: 'GET', pattern: compilePattern('/api/admin/guidelines/acceptances.csv'), scope: 'tenant', handler: async (ctx) => adminGuidelineAcceptancesExport(ctx.req, ctx.res) },
       { method: 'PATCH', pattern: compilePattern('/api/admin/guidelines/:id'), scope: 'tenant', handler: async (ctx) => adminUpdateGuideline(ctx.req, ctx.params, await readJson(ctx.req)) },

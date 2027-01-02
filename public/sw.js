@@ -1,6 +1,6 @@
 /* Service worker de Tlapo.
    Si cambias archivos de la interfaz, sube CACHE_VERSION para forzar la actualización. */
-const CACHE_VERSION = 'tlapo-v33';
+const CACHE_VERSION = 'tlapo-v34';
 
 const SHELL = [
   '/',
@@ -20,6 +20,9 @@ const SHELL = [
   '/assets/app.js',
   '/assets/kiosk.js',
   '/assets/admin.js',
+  '/assets/admin-manual.md',
+  '/assets/employee-manual.md',
+  '/assets/platform-manual.md',
   '/vendor/leaflet/leaflet.css',
   '/vendor/leaflet/leaflet.js',
   '/vendor/leaflet/images/layers.png',

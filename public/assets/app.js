@@ -9,6 +9,8 @@
     weekStart: null,
     weekReport: null,
     guidelines: null,
+    manualLoaded: false,
+    manualLoading: false,
     view: 'checar',
     lastDayKey: null,
     busy: false,
@@ -169,6 +171,31 @@
       $('employee-export-' + format).href = '/api/me/export/formal?format=' + format +
         '&period=' + encodeURIComponent(period) + '&date=' + encodeURIComponent(date);
     });
+  }
+
+  async function openEmployeeManual() {
+    var dialog = $('manual-dialog');
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    if (state.manualLoaded || state.manualLoading) return;
+    state.manualLoading = true;
+    $('user-manual-error').hidden = true;
+    $('user-manual-error').textContent = '';
+    $('manual-content').innerHTML = '<p class="field-hint">Cargando manual…</p>';
+    try {
+      var data = await RC.api.get('/api/me/manual');
+      $('manual-content').innerHTML = data && data.html
+        ? data.html
+        : '<p class="field-hint">El manual está vacío.</p>';
+      state.manualLoaded = true;
+    } catch (error) {
+      if (handleAuth(error)) return;
+      $('manual-content').innerHTML = '';
+      $('user-manual-error').textContent = error.message || 'No se pudo cargar el manual';
+      $('user-manual-error').hidden = false;
+    } finally {
+      state.manualLoading = false;
+    }
   }
 
   function showView(view) {
@@ -888,6 +915,10 @@
     });
     $('pin-btn').addEventListener('click', openPinDialog);
     $('pin-form').addEventListener('submit', changePin);
+    $('manual-btn').addEventListener('click', openEmployeeManual);
+    document.querySelectorAll('#manual-dialog [data-close]').forEach(function (button) {
+      button.addEventListener('click', function () { $('manual-dialog').close(); });
+    });
     $('guideline-banner-btn').addEventListener('click', function () {
       window.location.hash = 'lineamientos';
       showView('lineamientos');

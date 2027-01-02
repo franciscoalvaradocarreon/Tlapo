@@ -98,10 +98,13 @@ La empresa no configura tokens desde su panel. Su pantalla **Canales** solo mues
 - **Cumplimiento → Expedientes**: expediente formal de jornada por empleado y periodo (`week`, `fortnight` o `month`), o para todos los empleados activos. Descarga en PDF, JSON y CSV con el mismo contenido: empresa, trabajador, jornadas, ordinarias/extraordinarias, descansos, incidencias, correcciones, anulaciones, aceptaciones y hash SHA-256. El empleado descarga su propio expediente desde Mi semana. Ver `docs/expedientes.md`.
 - **Bitácora**: accesos, altas, cambios, correcciones, aceptaciones, cambios de canal y exportaciones. Incluye verificación de la cadena de integridad y del hash de reportes semanales; ver `docs/integridad.md`.
 - **Acceso de administración**: si el administrador olvidó su contraseña, desde la pantalla de acceso de la empresa puede usar **¿Olvidaste tu contraseña?**. Se envía a su correo registrado un enlace de un solo uso que caduca en `PASSWORD_RESET_MINUTES` minutos; al guardar la nueva contraseña se cierran sus sesiones abiertas. La plataforma también puede restablecerla desde **Empresas → Administradores → Cambiar contraseña**.
+- **Manual de usuario:** la barra lateral de administración abre la guía de la empresa dentro de un diálogo, renderizada desde `public/assets/admin-manual.md`; también permite abrir el Markdown original.
 
 ### Empleado y kiosco
 
 El empleado entra con código y PIN. La hora de la marca la asigna el servidor. La app puede solicitar geolocalización al marcar; el kiosco se identifica con la etiqueta `Kiosco`, muestra el nombre corto de la empresa y no requiere GPS. Las marcas se ordenan por fecha y hora y se emparejan en jornadas entrada/salida.
+
+La barra lateral de la app del empleado incluye **Manual de usuario**, que abre la guía de empleados desde `public/assets/employee-manual.md`. La guía está disponible para los tres roles: superadministración, administración de empresa y empleado.
 
 ## Canales de mensajería
 
@@ -220,7 +223,7 @@ Para la recuperación de contraseñas por correo, captura en `SMTP_*` las mismas
 npm test
 ```
 
-La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, jornada ordinaria/extraordinaria, turnos y rotación mensual, descansos e incidencias, reportes y aceptación, canales, WhatsApp, Telegram, grupos de empleados, comunicados por Telegram y acuses de lineamientos versionados, expedientes formales en PDF/JSON/CSV, color de marca por empresa, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
+La suite crea un esquema temporal por prueba en `TEST_DATABASE_URL` y lo elimina al terminar. La base de pruebas debe ser distinta de la base de producción y el usuario debe poder crear esquemas. La suite no usa la red de Telegram ni de WhatsApp: configura los canales con un `encryptionKey` de prueba, usa webhooks y captura los envíos con funciones inyectadas. Los correos de recuperación se capturan con una función `sendMail` inyectada; no se conecta al SMTP real durante las pruebas. Cubre plataforma, empresas, empleados, checadas por app y kiosco, PIN, geocercas, ubicación obligatoria, correcciones, registro alternativo y contingencia, jornada ordinaria/extraordinaria, turnos y rotación mensual, descansos e incidencias, reportes y aceptación, canales, WhatsApp, Telegram, grupos de empleados, comunicados por Telegram y acuses de lineamientos versionados, expedientes formales en PDF/JSON/CSV, manuales por rol, color de marca por empresa, datos legales de empresa, centro y trabajador, integridad y restauración de la bitácora, recuperación de contraseña de administradores, aislamiento entre empresas, CSRF y archivos estáticos. Las sesiones de plataforma y de empresa no cruzan hosts.
 
 Pruebas de extremo a extremo con Playwright:
 

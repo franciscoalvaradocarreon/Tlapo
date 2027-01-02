@@ -18,6 +18,8 @@
     complianceSection: 'lineamientos',
     formalExportEmployee: '',
     guidelinesData: null,
+    manualLoaded: false,
+    manualLoading: false,
     tab: 'pairs',
     employees: [],
     employeesLoaded: false,
@@ -2820,6 +2822,29 @@
     }
   }
 
+  async function openManual() {
+    openDialog('manual-dialog');
+    var dialog = $('manual-dialog');
+    dialog.scrollTop = 0;
+    if (state.manualLoaded || state.manualLoading) return;
+    state.manualLoading = true;
+    setError('user-manual-error', '');
+    $('manual-content').innerHTML = '<p class="field-hint">Cargando manual…</p>';
+    try {
+      var data = await RC.api.get('/api/admin/manual');
+      $('manual-content').innerHTML = data && data.html
+        ? data.html
+        : '<p class="field-hint">El manual está vacío.</p>';
+      state.manualLoaded = true;
+    } catch (error) {
+      if (handleAuth(error)) return;
+      $('manual-content').innerHTML = '';
+      setError('user-manual-error', error.message || 'No se pudo cargar el manual');
+    } finally {
+      state.manualLoading = false;
+    }
+  }
+
   /* ---------- audit ---------- */
 
   async function loadAudit() {
@@ -3177,6 +3202,7 @@
       });
     });
     $('nav-compliance-toggle').addEventListener('click', toggleComplianceNav);
+    $('manual-btn').addEventListener('click', openManual);
     document.querySelectorAll('[data-compliance-section]').forEach(function (button) {
       button.addEventListener('click', function () { showComplianceSection(button.dataset.complianceSection); });
     });
